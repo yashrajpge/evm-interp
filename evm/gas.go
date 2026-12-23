@@ -1,0 +1,42 @@
+package evm
+
+// Gas is charged with the mainnet schedule where it is cheap to do so and a
+// documented approximation where it is not. The README lists what is exact and
+// what is not; the numbers here are the ones the tests pin.
+const (
+	GasZero       = 0
+	GasBase       = 2
+	GasVeryLow    = 3
+	GasLow        = 5
+	GasMid        = 8
+	GasHigh       = 10
+	GasExp        = 10
+	GasExpByte    = 50
+	GasCopyWord   = 3
+	GasMemoryWord = 3
+	GasJumpdest   = 1
+	GasSload      = 100
+	GasSstoreSet  = 20000
+	GasSstoreKeep = 5000
+)
+
+// memoryGas is the mainnet formula: three gas per word plus a quadratic term
+// that makes large allocations expensive.
+func memoryGas(words uint64) uint64 {
+	return GasMemoryWord*words + words*words/512
+}
+
+// memoryCost is the cost of growing memory from the current size to cover
+// offset+size bytes. Growing into memory already paid for costs nothing.
+func memoryCost(current uint64, offset, size uint64) uint64 {
+	if size == 0 {
+		return 0
+	}
+	end := offset + size
+	words := (end + 31) / 32
+	currentWords := (current + 31) / 32
+	if words <= currentWords {
+		return 0
+	}
+	return memoryGas(words) - memoryGas(currentWords)
+}
