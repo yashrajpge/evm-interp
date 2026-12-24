@@ -105,6 +105,32 @@
    "storage": {}
   }
  },
+ "sha3_of_an_empty_range": {
+  "exec": {
+   "code": "600060002060005260206000f3",
+   "data": "",
+   "gas": "0x186a0",
+   "value": "0x0"
+  },
+  "out": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+  "gas": "0x33",
+  "post": {
+   "storage": {}
+  }
+ },
+ "sha3_of_the_selector_word": {
+  "exec": {
+   "code": "7f7472616e7366657228616464726573732c75696e743235362900000000000000600052601960002060005260206000f3",
+   "data": "",
+   "gas": "0x186a0",
+   "value": "0x0"
+  },
+  "out": "0xa9059cbb2ab09eb219583f4a59a5d0623ade346d962bcd4e46b11da047c9049b",
+  "gas": "0x42",
+  "post": {
+   "storage": {}
+  }
+ },
  "sload_of_an_unwritten_slot": {
   "exec": {
    "code": "60075460005260206000f3",
