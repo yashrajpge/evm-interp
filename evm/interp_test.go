@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"math/big"
+	"strings"
 	"testing"
 )
 
@@ -227,7 +228,7 @@ func TestFaults(t *testing.T) {
 		{"stack underflow", "01", 100000, ErrStackUnderflow},
 		{"invalid jump", "600456", 100000, ErrInvalidJump},
 		{"invalid opcode", "fe", 100000, ErrInvalidOpcode},
-		{"unsupported opcode", "20", 100000, ErrUnsupportedOpcode},
+		{"unsupported opcode", "40", 100000, ErrUnsupportedOpcode},
 		{"out of gas", "6001600101", 1, ErrOutOfGas},
 	}
 	for _, tc := range cases {
@@ -284,5 +285,51 @@ func TestGasIsChargedAndReported(t *testing.T) {
 	large := run(t, "6000602052", 100000)
 	if large.GasUsed <= small.GasUsed {
 		t.Fatalf("writing further out should cost more: %d vs %d", large.GasUsed, small.GasUsed)
+	}
+}
+
+func TestSha3Opcode(t *testing.T) {
+	// SHA3 of the empty range: the published Keccak-256 of the empty string.
+	res := run(t, "6000600020"+returnTop, 100000)
+	want := Keccak256(nil)
+	if !bytes.Equal(value(t, res).FillBytes(make([]byte, 32)), want) {
+		t.Fatalf("SHA3 of an empty range is not keccak256(\"\")")
+	}
+
+	// Store "abc" in memory and hash three bytes of it.
+	// MSTORE at 0 puts "abc" in the top three bytes of the word, so the range is
+	// 29..32; that is exactly what a compiler does when it lays out a string.
+	abc := "7f" + "616263" + strings.Repeat("00", 29) // PUSH32 "abc" left-aligned
+	// SHA3 pops the offset first, so the size is pushed before it.
+	res = run(t, abc+"600052"+"6003600020"+returnTop, 100000)
+	got := value(t, res).FillBytes(make([]byte, 32))
+	if hex.EncodeToString(got) != "4e03657aea45a94fc7d47ba826c8d667c0d1e6e33a64a036ec44f58fa12d6c45" {
+		t.Fatalf("SHA3 of \"abc\" = %x", got)
+	}
+
+	// Gas: 30 base plus 6 per word, on top of the memory expansion.
+	empty := run(t, "6000600020", 100000)
+	if empty.GasUsed < GasKeccak {
+		t.Fatalf("SHA3 of an empty range cost %d, below the base cost", empty.GasUsed)
+	}
+	oneWord := run(t, "6020600020", 100000)
+	if oneWord.GasUsed <= empty.GasUsed {
+		t.Fatalf("hashing a word should cost more than hashing nothing: %d vs %d", oneWord.GasUsed, empty.GasUsed)
+	}
+}
+
+func TestMappingSlotDerivation(t *testing.T) {
+	// What Solidity does for balances[addr]: keccak256(abi.encode(addr, slot)).
+	// The key here is 0x11 repeated, the slot is 0.
+	addr := "1111111111111111111111111111111111111111"
+	// PUSH20 addr, PUSH1 0, MSTORE (word = addr, slot 0), hash 64 bytes at 0.
+	code := "73" + addr + "600052" + "6040" + "600020" + returnTop
+	res := run(t, code, 100000)
+	got := value(t, res).FillBytes(make([]byte, 32))
+	preimage := append(bytes.Repeat([]byte{0x00}, 12), bytes.Repeat([]byte{0x11}, 20)...)
+	preimage = append(preimage, make([]byte, 32)...)
+	want := Keccak256(preimage)
+	if !bytes.Equal(got, want) {
+		t.Fatalf("mapping slot = %x, want %x", got, want)
 	}
 }
