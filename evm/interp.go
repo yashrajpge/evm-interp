@@ -367,6 +367,24 @@ func Execute(cfg Config) (res Result) {
 				return fail(err)
 			}
 
+		case op == 0x20: // SHA3 (Keccak-256 over a memory range)
+			offset, err1 := pop()
+			size, err2 := pop()
+			if err1 != nil {
+				return fail(err1)
+			}
+			if err2 != nil {
+				return fail(err2)
+			}
+			off, n := asOffset(offset), asOffset(size)
+			if !charge(GasKeccak + GasKeccakWord*((n+31)/32) + memoryCost(uint64(mem.Size()), off, n)) {
+				return fail(ErrOutOfGas)
+			}
+			hash := Keccak256(mem.Read(off, n))
+			if err := push(new(big.Int).SetBytes(hash)); err != nil {
+				return fail(err)
+			}
+
 		case op == 0x51: // MLOAD
 			offset, err := pop()
 			if err != nil {
