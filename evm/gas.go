@@ -15,6 +15,8 @@ const (
 	GasCopyWord   = 3
 	GasMemoryWord = 3
 	GasJumpdest   = 1
+	GasKeccak     = 30
+	GasKeccakWord = 6
 	GasSload      = 100
 	GasSstoreSet  = 20000
 	GasSstoreKeep = 5000
