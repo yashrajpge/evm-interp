@@ -22,17 +22,16 @@ contract is deployed and there is no source to read.
 ## Opcodes
 
 Implemented: `STOP ADD MUL SUB DIV MOD EXP LT GT SLT SGT EQ ISZERO AND OR XOR
-NOT SHL SHR SAR MLOAD MSTORE MSTORE8 SLOAD SSTORE JUMP JUMPI PC MSIZE GAS
+NOT SHL SHR SAR SHA3 MLOAD MSTORE MSTORE8 SLOAD SSTORE JUMP JUMPI PC MSIZE GAS
 JUMPDEST PUSH0 PUSH1..PUSH32 DUP1..DUP16 SWAP1..SWAP16 POP CALLDATALOAD
 CALLDATASIZE CALLDATACOPY CODESIZE CODECOPY ADDRESS ORIGIN CALLER CALLVALUE
 RETURN REVERT INVALID`.
 
-Not implemented, and it says so rather than guessing: `SHA3` (needs Keccak-256,
-which is not in the standard library), all external calls (`CALL`, `CALLCODE`,
-`DELEGATECALL`, `STATICCALL`, `CREATE`, `CREATE2`), logs (`LOG0..LOG4`), and the
-environment opcodes that need a block (`BLOCKHASH`, `COINBASE`, `TIMESTAMP`,
-`NUMBER`, `DIFFICULTY`, `GASLIMIT`, `CHAINID`, `SELFBALANCE`, `BALANCE`,
-`EXTCODE*`, `RETURNDATA*`). Each one fails with `opcode not implemented` and the
+Not implemented, and it says so rather than guessing: all external calls
+(`CALL`, `CALLCODE`, `DELEGATECALL`, `STATICCALL`, `CREATE`, `CREATE2`), logs
+(`LOG0..LOG4`), and the environment opcodes that need a block (`BLOCKHASH`,
+`COINBASE`, `TIMESTAMP`, `NUMBER`, `DIFFICULTY`, `GASLIMIT`, `CHAINID`,
+`SELFBALANCE`, `BALANCE`, `EXTCODE*`, `RETURNDATA*`). Each one fails with `opcode not implemented` and the
 opcode, at the program counter, so a run stops at the first thing it cannot do
 instead of quietly producing a wrong answer.
 
@@ -51,9 +50,13 @@ Two kinds of test:
 - **Vector tests** (`evm/vectors_test.go`) read files in the
   [ethereum/tests](https://github.com/ethereum/tests) VMTests shape from
   `tests/vectors/vm/`: `exec.code`, `exec.data`, `exec.gas`, `exec.value`,
-  `out`, `gas`, `post.storage`. 11 cases today, covering arithmetic and its
-  wrapping, storage round trips, calldata, `MSTORE8`, `CODESIZE`, `CALLVALUE`
-  and an empty return.
+  `out`, `gas`, `post.storage`. 13 cases today, covering arithmetic and its
+  wrapping, storage round trips, calldata, `MSTORE8`, `CODESIZE`, `CALLVALUE`,
+  `SHA3` of an empty range and of a word, and an empty return.
+- **Keccak tests** (`evm/keccak_test.go`) pin the hash against published vectors
+  (the empty string, `abc`, the fox sentence, and the `transfer(address,uint256)`
+  selector), across the 136-byte rate boundary, and against SHA3-256, which pads
+  differently and would give a different answer if the padding byte changed.
 
 ## What the vectors are not
 
@@ -75,6 +78,19 @@ already known to differ in two places:
 - Storage reads are a flat 100 gas, with no cold/warm distinction and no access
   list accounting.
 
+## Keccak, and why it is here rather than imported
+
+The standard library has SHA3-256 and not Keccak-256, and the two are different
+functions: NIST changed the padding byte from `0x01` to `0x06` after Ethereum had
+already fixed its hash. A dependency for one permutation would have been the only
+one in this module, so `evm/keccak.go` carries Keccak-f[1600] and the sponge. It
+is checked against published vectors, including the `transfer(address,uint256)`
+selector that `evm-abi-lab` also computes, which makes the two repos agree on a
+number neither one owns.
+
+`SHA3` costs 30 gas plus 6 per word hashed, plus the memory expansion, which is
+the mainnet schedule for it.
+
 ## Use
 
 ```go
@@ -95,7 +111,8 @@ fmt.Println(res.Return, res.Storage, res.GasUsed)
 
 - No external calls, so it cannot run most real contracts: anything that calls
   another contract, emits a log or hashes stops at the first such opcode.
-- No `SHA3`, so no mapping lookups (Solidity hashes the key to find the slot).
+- Storage is a flat map of slots, so a mapping's slot has to be computed by the
+  caller: `SHA3` works, but nothing here knows a contract's storage layout.
 - Storage is a map of 32-byte slots held in memory; there is no trie, no
   original-value tracking and therefore no accurate refund accounting.
 - Gas is exact for the opcodes whose costs are pinned in `evm/gas.go` and
@@ -112,6 +129,7 @@ what a reader should hold against it.
 evm/stack.go      the 1024-deep operand stack, top-first access
 evm/memory.go     byte-addressable memory that grows in words
 evm/gas.go        the schedule, with the memory formula written out
+evm/keccak.go     Keccak-256 (not SHA3-256: the padding differs)
 evm/interp.go     the interpreter loop and every opcode
 evm/interp_test.go   unit tests, including a hand-assembled loop
 evm/vectors_test.go  the ethereum/tests-shaped vector runner
