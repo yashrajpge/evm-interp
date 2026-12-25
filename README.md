@@ -26,10 +26,10 @@ NOT SHL SHR SAR SHA3 MLOAD MSTORE MSTORE8 SLOAD SSTORE JUMP JUMPI PC MSIZE GAS
 JUMPDEST PUSH0 PUSH1..PUSH32 DUP1..DUP16 SWAP1..SWAP16 POP CALLDATALOAD
 CALLDATASIZE CALLDATACOPY CODESIZE CODECOPY ADDRESS ORIGIN CALLER CALLVALUE
 BALANCE SELFBALANCE EXTCODESIZE EXTCODEHASH CALL DELEGATECALL STATICCALL
-RETURNDATASIZE RETURNDATACOPY RETURN REVERT INVALID`.
+RETURNDATASIZE RETURNDATACOPY LOG0..LOG4 RETURN REVERT INVALID`.
 
 Not implemented, and it says so rather than guessing: `CREATE`, `CREATE2` and
-`CALLCODE`, logs (`LOG0..LOG4`), the environment opcodes that need a block
+`CALLCODE`, the environment opcodes that need a block
 (`BLOCKHASH`, `COINBASE`, `TIMESTAMP`, `NUMBER`, `DIFFICULTY`, `GASLIMIT`,
 `CHAINID`), `EXTCODECOPY`, `ORIGIN` is present but the precompiles are not: an
 address in 1..9 is just an account with no code. Each one fails with `opcode not implemented` and the
@@ -130,8 +130,8 @@ gas comes back; a fault in the callee consumes everything it was given.
 
 ## Limits, plainly
 
-- No `CREATE`, no precompiles, no logs yet: a contract that deploys, calls a
-  precompile or emits an event stops at that opcode.
+- No `CREATE` and no precompiles: a contract that deploys, or calls into the
+  addresses 1..9 expecting a hash or a signature check, stops or does nothing.
 - Gas for a call is a flat 700 plus 9000 on a value transfer, with no cold/warm
   account access (EIP-2929). The 63/64 forwarding rule and the 2300 stipend are
   implemented.
