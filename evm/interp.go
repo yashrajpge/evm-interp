@@ -58,6 +58,22 @@ type Config struct {
 	// Static forbids state changes, which is what STATICCALL sets for its
 	// callee.
 	Static bool
+	// Block is the context the environment opcodes read. A zero Block gives
+	// zeroes, which is what a test that does not care about time wants.
+	Block Block
+}
+
+// Block is the chain context a call can see. It is a value, not a chain: there
+// is no header to validate and no block hash to look up, so BLOCKHASH stays
+// unimplemented rather than returning a hash of nothing.
+type Block struct {
+	Number     uint64
+	Timestamp  uint64
+	GasLimit   uint64
+	Coinbase   Address
+	Difficulty *big.Int
+	ChainID    *big.Int
+	BaseFee    *big.Int
 }
 
 // Log is one LOG entry: the emitting account, the topics and the data.
@@ -699,6 +715,41 @@ func runFrame(cfg Config, world *World, depth int) (res Result) {
 				return fail(ErrOutOfGas)
 			}
 			res.Logs = append(res.Logs, Log{Address: address, Topics: topics, Data: mem.Read(off, n)})
+
+		case op == 0x41 || op == 0x42 || op == 0x43 || op == 0x44 || op == 0x45 || op == 0x46 || op == 0x48:
+			// COINBASE TIMESTAMP NUMBER DIFFICULTY GASLIMIT CHAINID BASEFEE
+			if !charge(GasBase) {
+				return fail(ErrOutOfGas)
+			}
+			var out *big.Int
+			switch op {
+			case 0x41:
+				out = cfg.Block.Coinbase.Word()
+			case 0x42:
+				out = wordFromUint64(cfg.Block.Timestamp)
+			case 0x43:
+				out = wordFromUint64(cfg.Block.Number)
+			case 0x44:
+				out = new(big.Int)
+				if cfg.Block.Difficulty != nil {
+					out.Set(cfg.Block.Difficulty)
+				}
+			case 0x45:
+				out = wordFromUint64(cfg.Block.GasLimit)
+			case 0x46:
+				out = new(big.Int)
+				if cfg.Block.ChainID != nil {
+					out.Set(cfg.Block.ChainID)
+				}
+			case 0x48:
+				out = new(big.Int)
+				if cfg.Block.BaseFee != nil {
+					out.Set(cfg.Block.BaseFee)
+				}
+			}
+			if err := push(out); err != nil {
+				return fail(err)
+			}
 
 		case op == 0x51: // MLOAD
 			offset, err := pop()
