@@ -93,6 +93,21 @@ number neither one owns.
 `SHA3` costs 30 gas plus 6 per word hashed, plus the memory expansion, which is
 the mainnet schedule for it.
 
+## Running bytecode without writing Go
+
+```
+go run ./cmd/evmrun -code 600260030160005260206000f3
+go run ./cmd/evmrun -code-file runtime.hex -data 0xa9059cbb... -gas 100000 -json
+go run ./cmd/evmrun -code-file runtime.hex -world world.json -address 0xaa...aa
+```
+
+`-world` takes a JSON object keyed by address, each value `{"code": "0x...",
+"balance": "0x...", "storage": {"0x0": "0x1"}}`, so a call into another contract
+can be set up without a test file. The output is the return data, gas used, steps,
+storage, logs and, when something failed, the reason; `-json` gives the same thing
+as one object. The command exits non-zero on a fault, so it works in a shell
+pipeline.
+
 ## Calls, and the state they run against
 
 A call needs something to call. `evm.World` is that something: a map of accounts,
@@ -155,6 +170,8 @@ evm/stack.go      the 1024-deep operand stack, top-first access
 evm/memory.go     byte-addressable memory that grows in words
 evm/gas.go        the schedule, with the memory formula written out
 evm/keccak.go     Keccak-256 (not SHA3-256: the padding differs)
+evm/world.go      accounts: code, storage, balance
+cmd/evmrun/       a command that runs bytecode and prints the result
 evm/interp.go     the interpreter loop and every opcode
 evm/interp_test.go   unit tests, including a hand-assembled loop
 evm/vectors_test.go  the ethereum/tests-shaped vector runner
