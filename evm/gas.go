@@ -15,6 +15,11 @@ const (
 	GasCopyWord   = 3
 	GasMemoryWord = 3
 	GasJumpdest   = 1
+	GasCall       = 700
+	GasCallValue  = 9000
+	GasCallStipend = 2300
+	GasBalance    = 100
+	GasExtCode    = 100
 	GasKeccak     = 30
 	GasKeccakWord = 6
 	GasSload      = 100
