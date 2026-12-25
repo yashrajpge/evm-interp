@@ -25,13 +25,14 @@ Implemented: `STOP ADD MUL SUB DIV MOD EXP LT GT SLT SGT EQ ISZERO AND OR XOR
 NOT SHL SHR SAR SHA3 MLOAD MSTORE MSTORE8 SLOAD SSTORE JUMP JUMPI PC MSIZE GAS
 JUMPDEST PUSH0 PUSH1..PUSH32 DUP1..DUP16 SWAP1..SWAP16 POP CALLDATALOAD
 CALLDATASIZE CALLDATACOPY CODESIZE CODECOPY ADDRESS ORIGIN CALLER CALLVALUE
-RETURN REVERT INVALID`.
+BALANCE SELFBALANCE EXTCODESIZE EXTCODEHASH CALL DELEGATECALL STATICCALL
+RETURNDATASIZE RETURNDATACOPY RETURN REVERT INVALID`.
 
-Not implemented, and it says so rather than guessing: all external calls
-(`CALL`, `CALLCODE`, `DELEGATECALL`, `STATICCALL`, `CREATE`, `CREATE2`), logs
-(`LOG0..LOG4`), and the environment opcodes that need a block (`BLOCKHASH`,
-`COINBASE`, `TIMESTAMP`, `NUMBER`, `DIFFICULTY`, `GASLIMIT`, `CHAINID`,
-`SELFBALANCE`, `BALANCE`, `EXTCODE*`, `RETURNDATA*`). Each one fails with `opcode not implemented` and the
+Not implemented, and it says so rather than guessing: `CREATE`, `CREATE2` and
+`CALLCODE`, logs (`LOG0..LOG4`), the environment opcodes that need a block
+(`BLOCKHASH`, `COINBASE`, `TIMESTAMP`, `NUMBER`, `DIFFICULTY`, `GASLIMIT`,
+`CHAINID`), `EXTCODECOPY`, `ORIGIN` is present but the precompiles are not: an
+address in 1..9 is just an account with no code. Each one fails with `opcode not implemented` and the
 opcode, at the program counter, so a run stops at the first thing it cannot do
 instead of quietly producing a wrong answer.
 
@@ -91,26 +92,49 @@ number neither one owns.
 `SHA3` costs 30 gas plus 6 per word hashed, plus the memory expansion, which is
 the mainnet schedule for it.
 
-## Use
+## Calls, and the state they run against
+
+A call needs something to call. `evm.World` is that something: a map of accounts,
+each with code, storage and a balance, and nothing else. It is copied on the way
+in, so the caller's world is never mutated, and the post-state comes back on the
+result.
 
 ```go
+world := evm.NewWorld()
+world.SetCode(callee, calleeBytecode)
+world.SetBalance(caller, big.NewInt(1_000))
+
 res := evm.Execute(evm.Config{
     Code:     bytecode,     // the contract's deployed code
     Calldata: calldata,     // the message data, selector included
     Gas:      100_000,
-    Caller:   callerAddress,
-    Value:    big.NewInt(0),
+    Address:  callerAddress,
+    World:    world,
 })
-if res.Err != nil {
-    // res.Reverted says whether it was a revert; res.Return holds revert data
-}
-fmt.Println(res.Return, res.Storage, res.GasUsed)
+res.Return    // return data
+res.Storage   // this frame's storage after the call
+res.World     // every account's state after the call, callees included
+res.GasUsed
 ```
+
+`CALL` runs the callee's code in a new frame, writes the return data into the
+caller's memory and pushes 1 or 0. `STATICCALL` sets a flag that makes `SSTORE`,
+`LOG` and value transfer fail inside the callee. `DELEGATECALL` runs the callee's
+code with the caller's address, storage and `msg.sender`, which is why the two
+frames share one set of storage slots: a revert in the callee rolls back only the
+callee's writes, through a snapshot taken when the frame starts.
+
+Gas forwarding follows EIP-150: the callee gets at most all but a 64th of what is
+left, capped by the gas operand, plus the 2300 stipend on a value transfer. Unused
+gas comes back; a fault in the callee consumes everything it was given.
 
 ## Limits, plainly
 
-- No external calls, so it cannot run most real contracts: anything that calls
-  another contract, emits a log or hashes stops at the first such opcode.
+- No `CREATE`, no precompiles, no logs yet: a contract that deploys, calls a
+  precompile or emits an event stops at that opcode.
+- Gas for a call is a flat 700 plus 9000 on a value transfer, with no cold/warm
+  account access (EIP-2929). The 63/64 forwarding rule and the 2300 stipend are
+  implemented.
 - Storage is a flat map of slots, so a mapping's slot has to be computed by the
   caller: `SHA3` works, but nothing here knows a contract's storage layout.
 - Storage is a map of 32-byte slots held in memory; there is no trie, no
