@@ -333,3 +333,215 @@ func TestMappingSlotDerivation(t *testing.T) {
 		t.Fatalf("mapping slot = %x, want %x", got, want)
 	}
 }
+
+// --- external calls -------------------------------------------------------
+
+// pushAddress emits PUSH20 <address>.
+func (p *prog) pushAddress(a Address) { p.op(0x73); p.op(a[:]...) }
+
+// push2 emits PUSH2 <value>, which is enough gas for a nested SSTORE.
+func (p *prog) push2(value uint16) { p.op(0x61, byte(value>>8), byte(value)) }
+
+// callArgs pushes the seven CALL operands in the order the opcode pops them.
+// The gas limit is 65535: enough for the callee to write storage.
+func (p *prog) callArgs(to Address, value, argsOffset, argsSize, retOffset, retSize byte) {
+	p.push1(retSize)
+	p.push1(retOffset)
+	p.push1(argsSize)
+	p.push1(argsOffset)
+	p.push1(value)
+	p.pushAddress(to)
+	p.push2(0xffff)
+}
+
+func TestCallReturnsDataFromTheCallee(t *testing.T) {
+	callee := Address{0xca}
+	world := NewWorld()
+	// The callee returns the word 42.
+	world.SetCode(callee, code(t, "602a600052"+"60206000f3"))
+
+	p := newProg()
+	p.callArgs(callee, 0, 0, 0, 0, 32) // retOffset 0, retSize 32
+	p.op(0xf1)                         // CALL, return data written at 0
+	p.op(0x50)                         // POP the success flag
+	p.op(0x60, 0x20, 0x60, 0x00, 0xf3) // RETURN the 32 bytes the callee returned
+
+	res := Execute(Config{Code: p.assemble(t), Gas: 100000, World: world})
+	if res.Err != nil {
+		t.Fatalf("error: %v", res.Err)
+	}
+	if value(t, res).Cmp(big.NewInt(42)) != 0 {
+		t.Fatalf("the callee's return data did not land in memory: %v", value(t, res))
+	}
+}
+
+func TestCallWritesTheCalleesStorage(t *testing.T) {
+	callee := Address{0xcb}
+	world := NewWorld()
+	// SSTORE slot 7 = 9.
+	world.SetCode(callee, code(t, "6009600755"))
+
+	p := newProg()
+	p.callArgs(callee, 0, 0, 0, 0, 0)
+	p.op(0xf1)
+	p.op(0x00) // STOP
+
+	res := Execute(Config{Code: p.assemble(t), Gas: 200000, World: world})
+	if res.Err != nil {
+		t.Fatalf("error: %v", res.Err)
+	}
+	var slot [32]byte
+	slot[31] = 7
+	account := res.World.Account(callee)
+	if account == nil || account.Storage[slot] == nil {
+		t.Fatal("the callee's storage write is missing from the post-state")
+	}
+	if account.Storage[slot].Cmp(big.NewInt(9)) != 0 {
+		t.Fatalf("slot 7 = %v, want 9", account.Storage[slot])
+	}
+}
+
+func TestStaticCallCannotWrite(t *testing.T) {
+	callee := Address{0xcc}
+	world := NewWorld()
+	world.SetCode(callee, code(t, "6009600755")) // SSTORE, which static forbids
+
+	p := newProg()
+	p.push1(0)         // retSize
+	p.push1(0)         // retOffset
+	p.push1(0)         // argsSize
+	p.push1(0)         // argsOffset
+	p.pushAddress(callee)
+	p.push2(0xffff)    // gas
+	p.op(0xfa)         // STATICCALL
+	p.op(0x60, 0x00)   // MSTORE offset 0
+	p.op(0x52)         // MSTORE the success flag
+	p.op(0x60, 0x20, 0x60, 0x00, 0xf3)
+
+	res := Execute(Config{Code: p.assemble(t), Gas: 200000, World: world})
+	if res.Err != nil {
+		t.Fatalf("error: %v", res.Err)
+	}
+	if value(t, res).Cmp(big.NewInt(0)) != 0 {
+		t.Fatalf("a static call that writes should report failure, got %v", value(t, res))
+	}
+	var slot [32]byte
+	slot[31] = 7
+	if account := res.World.Account(callee); account != nil && account.Storage[slot] != nil {
+		t.Fatal("a static call wrote storage")
+	}
+}
+
+func TestDelegateCallWritesTheCallersStorage(t *testing.T) {
+	caller := Address{0xaa}
+	callee := Address{0xcd}
+	world := NewWorld()
+	// The callee stores its own address in slot 1, which shows whose identity
+	// the delegated code sees.
+	world.SetCode(callee, code(t, "30600155"))
+	world.SetCode(caller, nil)
+
+	p := newProg()
+	p.push1(0)
+	p.push1(0)
+	p.push1(0)
+	p.push1(0)
+	p.pushAddress(callee)
+	p.push2(0xffff)
+	p.op(0xf4) // DELEGATECALL
+	p.op(0x00)
+
+	res := Execute(Config{Code: p.assemble(t), Gas: 200000, World: world, Address: caller.Word()})
+	if res.Err != nil {
+		t.Fatalf("error: %v", res.Err)
+	}
+	var slot [32]byte
+	slot[31] = 1
+	callerAccount := res.World.Account(caller)
+	if callerAccount == nil || callerAccount.Storage[slot] == nil {
+		t.Fatal("delegatecall did not write the caller's storage")
+	}
+	if got := AddressFromWord(callerAccount.Storage[slot]); got != caller {
+		t.Fatalf("the delegated code saw address %s, want %s", got.Hex(), caller.Hex())
+	}
+	if calleeAccount := res.World.Account(callee); calleeAccount != nil && calleeAccount.Storage[slot] != nil {
+		t.Fatal("delegatecall wrote the callee's storage")
+	}
+}
+
+func TestCallTransfersValue(t *testing.T) {
+	caller := Address{0xaa}
+	callee := Address{0xce}
+	world := NewWorld()
+	world.SetBalance(caller, big.NewInt(100))
+	world.SetCode(callee, code(t, "00"))
+
+	p := newProg()
+	p.callArgs(callee, 40, 0, 0, 0, 0)
+	p.op(0xf1)
+	p.op(0x00)
+
+	res := Execute(Config{Code: p.assemble(t), Gas: 200000, World: world, Address: caller.Word()})
+	if res.Err != nil {
+		t.Fatalf("error: %v", res.Err)
+	}
+	if got := res.World.Account(caller).Balance; got.Cmp(big.NewInt(60)) != 0 {
+		t.Fatalf("caller balance = %v, want 60", got)
+	}
+	if got := res.World.Account(callee).Balance; got.Cmp(big.NewInt(40)) != 0 {
+		t.Fatalf("callee balance = %v, want 40", got)
+	}
+}
+
+func TestCallWithoutBalanceFails(t *testing.T) {
+	caller := Address{0xaa}
+	callee := Address{0xcf}
+	world := NewWorld()
+	world.SetBalance(caller, big.NewInt(1))
+	world.SetCode(callee, code(t, "00"))
+
+	p := newProg()
+	p.callArgs(callee, 40, 0, 0, 0, 0)
+	p.op(0xf1)
+	p.op(0x60, 0x00)
+	p.op(0x52)
+	p.op(0x60, 0x20, 0x60, 0x00, 0xf3)
+
+	res := Execute(Config{Code: p.assemble(t), Gas: 200000, World: world, Address: caller.Word()})
+	if res.Err != nil {
+		t.Fatalf("error: %v", res.Err)
+	}
+	if value(t, res).Cmp(big.NewInt(0)) != 0 {
+		t.Fatalf("a call with insufficient balance should report failure, got %v", value(t, res))
+	}
+	if got := res.World.Account(caller).Balance; got.Cmp(big.NewInt(1)) != 0 {
+		t.Fatalf("caller balance moved to %v", got)
+	}
+}
+
+func TestRevertDataSurvivesTheCall(t *testing.T) {
+	callee := Address{0xd0}
+	world := NewWorld()
+	// Store 0xdead and revert with it.
+	world.SetCode(callee, code(t, "61dead600052"+"60206000fd"))
+
+	p := newProg()
+	p.callArgs(callee, 0, 0, 0, 0, 32)
+	p.op(0xf1)       // CALL, fails
+	p.op(0x50)       // POP the flag
+	p.op(0x3d)       // RETURNDATASIZE
+	p.op(0x50)       // POP
+	p.op(0x60, 0x20) // size 32
+	p.op(0x60, 0x00) // src 0
+	p.op(0x60, 0x00) // dest 0
+	p.op(0x3e)       // RETURNDATACOPY
+	p.op(0x60, 0x20, 0x60, 0x00, 0xf3)
+
+	res := Execute(Config{Code: p.assemble(t), Gas: 200000, World: world})
+	if res.Err != nil {
+		t.Fatalf("error: %v", res.Err)
+	}
+	if len(res.Return) != 32 || res.Return[30] != 0xde || res.Return[31] != 0xad {
+		t.Fatalf("revert data from the callee did not survive: %x", res.Return)
+	}
+}
