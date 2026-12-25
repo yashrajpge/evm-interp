@@ -60,6 +60,13 @@ type Config struct {
 	Static bool
 }
 
+// Log is one LOG entry: the emitting account, the topics and the data.
+type Log struct {
+	Address Address
+	Topics  []*big.Int
+	Data    []byte
+}
+
 // Result is what a call produced.
 type Result struct {
 	Return   []byte
@@ -69,6 +76,7 @@ type Result struct {
 	GasLeft  uint64
 	Steps    int
 	Depth    int
+	Logs     []Log
 	Reverted bool
 	Err      error
 }
@@ -554,6 +562,10 @@ func runFrame(cfg Config, world *World, depth int) (res Result) {
 
 			result := runFrame(child, world, depth+1)
 			returnData = result.Return
+			// A callee's logs belong to the transaction, so they are kept even
+			// when the call itself fails: only a revert in the outermost frame
+			// discards them, and that is the caller's problem, not this one's.
+			res.Logs = append(res.Logs, result.Logs...)
 			if result.Err != nil && !result.Reverted {
 				// A fault in the callee consumes everything it was given.
 				res.Steps += result.Steps
@@ -661,6 +673,32 @@ func runFrame(cfg Config, world *World, depth int) (res Result) {
 			if err := push(hash); err != nil {
 				return fail(err)
 			}
+
+		case op >= 0xa0 && op <= 0xa4: // LOG0..LOG4
+			if cfg.Static {
+				return fail(errors.New("LOG in a static call"))
+			}
+			offsetWord, err1 := pop()
+			sizeWord, err2 := pop()
+			if err1 != nil {
+				return fail(err1)
+			}
+			if err2 != nil {
+				return fail(err2)
+			}
+			topics := make([]*big.Int, int(op)-0xa0)
+			for i := range topics {
+				topic, err := pop()
+				if err != nil {
+					return fail(err)
+				}
+				topics[i] = new(big.Int).Set(topic)
+			}
+			off, n := asOffset(offsetWord), asOffset(sizeWord)
+			if !charge(GasLog + GasLogTopic*uint64(len(topics)) + GasLogByte*n + memoryCost(uint64(mem.Size()), off, n)) {
+				return fail(ErrOutOfGas)
+			}
+			res.Logs = append(res.Logs, Log{Address: address, Topics: topics, Data: mem.Read(off, n)})
 
 		case op == 0x51: // MLOAD
 			offset, err := pop()
