@@ -545,3 +545,76 @@ func TestRevertDataSurvivesTheCall(t *testing.T) {
 		t.Fatalf("revert data from the callee did not survive: %x", res.Return)
 	}
 }
+
+func TestLogsCarryAddressTopicsAndData(t *testing.T) {
+	emitter := Address{0xee}
+	world := NewWorld()
+	// Store 0xff at memory 0, then LOG1 with topic 1 over those 32 bytes. The
+	// topic is pushed first because LOG pops the offset and size first.
+	emit := code(t, "60ff600052"+"6001"+"6020"+"6000"+"a1")
+	res := Execute(Config{Code: emit, Gas: 100000, World: world, Address: emitter.Word()})
+	if res.Err != nil {
+		t.Fatalf("error: %v", res.Err)
+	}
+	if len(res.Logs) != 1 {
+		t.Fatalf("expected one log, got %d", len(res.Logs))
+	}
+	log := res.Logs[0]
+	if log.Address != emitter {
+		t.Fatalf("log address = %s, want %s", log.Address.Hex(), emitter.Hex())
+	}
+	if len(log.Topics) != 1 || log.Topics[0].Cmp(big.NewInt(1)) != 0 {
+		t.Fatalf("log topics = %v", log.Topics)
+	}
+	if len(log.Data) != 32 || log.Data[31] != 0xff {
+		t.Fatalf("log data = %x", log.Data)
+	}
+}
+
+func TestStaticCallCannotLog(t *testing.T) {
+	callee := Address{0xef}
+	world := NewWorld()
+	world.SetCode(callee, code(t, "60006000a0")) // LOG0
+
+	p := newProg()
+	p.push1(0)
+	p.push1(0)
+	p.push1(0)
+	p.push1(0)
+	p.pushAddress(callee)
+	p.push2(0xffff)
+	p.op(0xfa) // STATICCALL
+	p.op(0x60, 0x00)
+	p.op(0x52)
+	p.op(0x60, 0x20, 0x60, 0x00, 0xf3)
+
+	res := Execute(Config{Code: p.assemble(t), Gas: 200000, World: world})
+	if res.Err != nil {
+		t.Fatalf("error: %v", res.Err)
+	}
+	if value(t, res).Cmp(big.NewInt(0)) != 0 {
+		t.Fatalf("a static call that logs should report failure, got %v", value(t, res))
+	}
+	if len(res.Logs) != 0 {
+		t.Fatalf("a static call produced %d logs", len(res.Logs))
+	}
+}
+
+func TestLogsFromACalleeAreKept(t *testing.T) {
+	callee := Address{0xf0}
+	world := NewWorld()
+	world.SetCode(callee, code(t, "60006000a0")) // LOG0 with no topics or data
+
+	p := newProg()
+	p.callArgs(callee, 0, 0, 0, 0, 0)
+	p.op(0xf1)
+	p.op(0x00)
+
+	res := Execute(Config{Code: p.assemble(t), Gas: 200000, World: world})
+	if res.Err != nil {
+		t.Fatalf("error: %v", res.Err)
+	}
+	if len(res.Logs) != 1 || res.Logs[0].Address != callee {
+		t.Fatalf("the callee's log was not kept: %v", res.Logs)
+	}
+}
