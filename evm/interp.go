@@ -48,16 +48,27 @@ type Config struct {
 	Value    *big.Int
 	// Storage is the contract's storage at the start of the call. The
 	// interpreter mutates its own copy, so the caller's map is never touched.
+	// When World is set, storage comes from the account at Address instead and
+	// this field is ignored.
 	Storage map[[32]byte]*big.Int
+	// World is the state the call can read and call into. It is copied on the
+	// way in and the post-state comes back in Result.World, so the caller's
+	// World is never mutated.
+	World *World
+	// Static forbids state changes, which is what STATICCALL sets for its
+	// callee.
+	Static bool
 }
 
 // Result is what a call produced.
 type Result struct {
 	Return   []byte
 	Storage  map[[32]byte]*big.Int
+	World    *World
 	GasUsed  uint64
 	GasLeft  uint64
 	Steps    int
+	Depth    int
 	Reverted bool
 	Err      error
 }
@@ -68,13 +79,53 @@ func keyFromWord(v *big.Int) [32]byte {
 	return key
 }
 
-// Execute runs the code and never panics on bad input: every fault comes back
-// as an error in the Result.
-func Execute(cfg Config) (res Result) {
-	res.Storage = make(map[[32]byte]*big.Int, len(cfg.Storage))
-	for key, value := range cfg.Storage {
-		res.Storage[key] = new(big.Int).Set(value)
+// Execute runs one message call at depth zero and never panics on bad input:
+// every fault comes back as an error in the Result.
+func Execute(cfg Config) Result {
+	world := cfg.World.Clone()
+	res := runFrame(cfg, world, 0)
+	res.World = world
+	return res
+}
+
+// runFrame is one call's worth of stack, memory and gas.
+func runFrame(cfg Config, world *World, depth int) (res Result) {
+	res.Depth = depth
+	var address Address
+	if cfg.Address != nil {
+		address = AddressFromWord(cfg.Address)
 	}
+	// The frame writes straight into the account's storage map, so a nested
+	// DELEGATECALL and its caller share one set of slots the way the EVM does.
+	// A snapshot is what makes a revert local: restoring it undoes this frame's
+	// writes and leaves an outer frame's alone.
+	store := map[[32]byte]*big.Int{}
+	if world != nil {
+		store = world.account(address).Storage
+	} else {
+		for key, value := range cfg.Storage {
+			store[key] = new(big.Int).Set(value)
+		}
+	}
+	snapshot := make(map[[32]byte]*big.Int, len(store))
+	for key, value := range store {
+		snapshot[key] = new(big.Int).Set(value)
+	}
+	rollback := func() {
+		for key := range store {
+			delete(store, key)
+		}
+		for key, value := range snapshot {
+			store[key] = value
+		}
+	}
+	publish := func() {
+		res.Storage = make(map[[32]byte]*big.Int, len(store))
+		for key, value := range store {
+			res.Storage[key] = new(big.Int).Set(value)
+		}
+	}
+	returnData := []byte{}
 	if cfg.Value == nil {
 		cfg.Value = new(big.Int)
 	}
@@ -98,6 +149,8 @@ func Execute(cfg Config) (res Result) {
 		res.Err = err
 		res.GasUsed = cfg.Gas
 		res.GasLeft = 0
+		rollback()
+		publish()
 		return res
 	}
 	// The EVM keeps the return data of a revert, so a revert is not a plain
@@ -106,6 +159,7 @@ func Execute(cfg Config) (res Result) {
 		res.Return = ret
 		res.GasUsed = cfg.Gas - gas
 		res.GasLeft = gas
+		publish()
 		return res
 	}
 
@@ -385,6 +439,229 @@ func Execute(cfg Config) (res Result) {
 				return fail(err)
 			}
 
+		case op == 0xf1 || op == 0xf4 || op == 0xfa: // CALL DELEGATECALL STATICCALL
+			// Stack order, top first: gas, address, value (CALL only), args
+			// offset, args size, return offset, return size.
+			gasLimitWord, err := pop()
+			if err != nil {
+				return fail(err)
+			}
+			toWord, err := pop()
+			if err != nil {
+				return fail(err)
+			}
+			var callValue *big.Int
+			if op == 0xf1 {
+				callValue, err = pop()
+				if err != nil {
+					return fail(err)
+				}
+			} else {
+				callValue = new(big.Int)
+			}
+			argsOffsetWord, err1 := pop()
+			argsSizeWord, err2 := pop()
+			retOffsetWord, err3 := pop()
+			retSizeWord, err4 := pop()
+			for _, e := range []error{err1, err2, err3, err4} {
+				if e != nil {
+					return fail(e)
+				}
+			}
+			argsOffset, argsSize := asOffset(argsOffsetWord), asOffset(argsSizeWord)
+			retOffset, retSize := asOffset(retOffsetWord), asOffset(retSizeWord)
+			if cfg.Static && callValue.Sign() != 0 {
+				return fail(errors.New("value transfer in a static call"))
+			}
+			base := uint64(GasCall) + memoryCost(uint64(mem.Size()), argsOffset, argsSize)
+			if callValue.Sign() != 0 {
+				base += GasCallValue
+			}
+			if !charge(base) {
+				return fail(ErrOutOfGas)
+			}
+			args := mem.Read(argsOffset, argsSize)
+			to := AddressFromWord(toWord)
+
+			// EIP-150: the callee gets at most all but a 64th of what is left.
+			forwarded := gas - gas/64
+			if gasLimitWord.IsUint64() && gasLimitWord.Uint64() < forwarded {
+				forwarded = gasLimitWord.Uint64()
+			}
+			stipend := uint64(0)
+			if callValue.Sign() != 0 {
+				stipend = GasCallStipend
+			}
+			if forwarded+stipend > gas {
+				stipend = gas - forwarded
+			}
+			gas -= forwarded + stipend
+
+			if depth+1 > 1024 {
+				// Depth limit: the call fails, the gas comes back.
+				gas += forwarded + stipend
+				returnData = nil
+				if err := push(new(big.Int)); err != nil {
+					return fail(err)
+				}
+				continue
+			}
+
+			child := Config{
+				Calldata: args,
+				Gas:      forwarded + stipend,
+				Static:   cfg.Static || op == 0xfa,
+				World:    world,
+			}
+			switch op {
+			case 0xf1: // CALL
+				child.Address = to.Word()
+				child.Caller = cfg.Address
+				child.Value = callValue
+				if world.Account(address) != nil && callValue.Sign() != 0 {
+					from := world.account(address)
+					if from.Balance.Cmp(callValue) < 0 {
+						// Not enough balance: the call fails without running code.
+						gas += forwarded + stipend
+						returnData = nil
+						if err := push(new(big.Int)); err != nil {
+							return fail(err)
+						}
+						continue
+					}
+					from.Balance.Sub(from.Balance, callValue)
+					world.account(to).Balance.Add(world.account(to).Balance, callValue)
+				}
+				child.Code = nil
+				if account := world.Account(to); account != nil {
+					child.Code = account.Code
+				}
+			case 0xf4: // DELEGATECALL: the callee's code, this frame's identity
+				child.Address = cfg.Address
+				child.Caller = cfg.Caller
+				child.Value = cfg.Value
+				if account := world.Account(to); account != nil {
+					child.Code = account.Code
+				}
+			case 0xfa: // STATICCALL
+				child.Address = to.Word()
+				child.Caller = cfg.Address
+				child.Value = new(big.Int)
+				if account := world.Account(to); account != nil {
+					child.Code = account.Code
+				}
+			}
+
+			result := runFrame(child, world, depth+1)
+			returnData = result.Return
+			if result.Err != nil && !result.Reverted {
+				// A fault in the callee consumes everything it was given.
+				res.Steps += result.Steps
+			} else {
+				gas += result.GasLeft
+				res.Steps += result.Steps
+			}
+			if retSize > 0 && len(returnData) > 0 {
+				chunk := make([]byte, retSize)
+				copy(chunk, returnData)
+				mem.Write(retOffset, chunk)
+			}
+			outcome := new(big.Int)
+			if result.Err == nil {
+				outcome.SetInt64(1)
+			}
+			if err := push(outcome); err != nil {
+				return fail(err)
+			}
+
+		case op == 0x3d: // RETURNDATASIZE
+			if !charge(GasBase) {
+				return fail(ErrOutOfGas)
+			}
+			if err := push(wordFromUint64(uint64(len(returnData)))); err != nil {
+				return fail(err)
+			}
+
+		case op == 0x3e: // RETURNDATACOPY
+			destWord, err1 := pop()
+			srcWord, err2 := pop()
+			sizeWord, err3 := pop()
+			for _, e := range []error{err1, err2, err3} {
+				if e != nil {
+					return fail(e)
+				}
+			}
+			dest, src, n := asOffset(destWord), asOffset(srcWord), asOffset(sizeWord)
+			if src+n < src || src+n > uint64(len(returnData)) {
+				return fail(errors.New("RETURNDATACOPY past the end of the return data"))
+			}
+			if !charge(GasVeryLow+GasCopyWord*((n+31)/32)+memoryCost(uint64(mem.Size()), dest, n)) {
+				return fail(ErrOutOfGas)
+			}
+			chunk := make([]byte, n)
+			copy(chunk, returnData[src:])
+			mem.Write(dest, chunk)
+
+		case op == 0x31: // BALANCE
+			addrWord, err := pop()
+			if err != nil {
+				return fail(err)
+			}
+			if !charge(GasBalance) {
+				return fail(ErrOutOfGas)
+			}
+			balance := new(big.Int)
+			if account := world.Account(AddressFromWord(addrWord)); account != nil && account.Balance != nil {
+				balance.Set(account.Balance)
+			}
+			if err := push(balance); err != nil {
+				return fail(err)
+			}
+
+		case op == 0x47: // SELFBALANCE
+			if !charge(GasLow) {
+				return fail(ErrOutOfGas)
+			}
+			balance := new(big.Int)
+			if account := world.Account(address); account != nil && account.Balance != nil {
+				balance.Set(account.Balance)
+			}
+			if err := push(balance); err != nil {
+				return fail(err)
+			}
+
+		case op == 0x3b: // EXTCODESIZE
+			addrWord, err := pop()
+			if err != nil {
+				return fail(err)
+			}
+			if !charge(GasExtCode) {
+				return fail(ErrOutOfGas)
+			}
+			size := 0
+			if account := world.Account(AddressFromWord(addrWord)); account != nil {
+				size = len(account.Code)
+			}
+			if err := push(wordFromUint64(uint64(size))); err != nil {
+				return fail(err)
+			}
+
+		case op == 0x3f: // EXTCODEHASH
+			addrWord, err := pop()
+			if err != nil {
+				return fail(err)
+			}
+			if !charge(GasExtCode) {
+				return fail(ErrOutOfGas)
+			}
+			hash := new(big.Int)
+			if account := world.Account(AddressFromWord(addrWord)); account != nil {
+				hash.SetBytes(Keccak256(account.Code))
+			}
+			if err := push(hash); err != nil {
+				return fail(err)
+			}
+
 		case op == 0x51: // MLOAD
 			offset, err := pop()
 			if err != nil {
@@ -438,7 +715,7 @@ func Execute(cfg Config) (res Result) {
 			if !charge(GasSload) {
 				return fail(ErrOutOfGas)
 			}
-			value, ok := res.Storage[keyFromWord(key)]
+			value, ok := store[keyFromWord(key)]
 			if !ok {
 				value = new(big.Int)
 			}
@@ -447,6 +724,9 @@ func Execute(cfg Config) (res Result) {
 			}
 
 		case op == 0x55: // SSTORE
+			if cfg.Static {
+				return fail(errors.New("SSTORE in a static call"))
+			}
 			key, err1 := pop()
 			value, err2 := pop()
 			if err1 != nil {
@@ -456,7 +736,7 @@ func Execute(cfg Config) (res Result) {
 				return fail(err2)
 			}
 			slot := keyFromWord(key)
-			current, ok := res.Storage[slot]
+			current, ok := store[slot]
 			cost := uint64(GasSstoreKeep)
 			if !ok || current.Sign() == 0 {
 				if value.Sign() != 0 {
@@ -467,9 +747,9 @@ func Execute(cfg Config) (res Result) {
 				return fail(ErrOutOfGas)
 			}
 			if value.Sign() == 0 {
-				delete(res.Storage, slot)
+				delete(store, slot)
 			} else {
-				res.Storage[slot] = new(big.Int).Set(value)
+				store[slot] = new(big.Int).Set(value)
 			}
 
 		case op == 0x56: // JUMP
@@ -661,6 +941,8 @@ func Execute(cfg Config) (res Result) {
 			if !charge(memoryCost(uint64(mem.Size()), off, n)) {
 				return fail(ErrOutOfGas)
 			}
+			// A revert discards this frame's storage writes and keeps the gas.
+			rollback()
 			out := succeed(mem.Read(off, n))
 			out.Reverted = true
 			out.Err = ErrReverted
