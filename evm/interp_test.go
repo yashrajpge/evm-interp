@@ -618,3 +618,52 @@ func TestLogsFromACalleeAreKept(t *testing.T) {
 		t.Fatalf("the callee's log was not kept: %v", res.Logs)
 	}
 }
+
+func TestBlockContextOpcodes(t *testing.T) {
+	block := Block{
+		Number:     19_000_000,
+		Timestamp:  1_700_000_000,
+		GasLimit:   30_000_000,
+		Coinbase:   Address{0xc0},
+		Difficulty: big.NewInt(0),
+		ChainID:    big.NewInt(1),
+		BaseFee:    big.NewInt(7),
+	}
+	cases := []struct {
+		name string
+		code string
+		want *big.Int
+	}{
+		{"timestamp", "42", big.NewInt(1_700_000_000)},
+		{"number", "43", big.NewInt(19_000_000)},
+		{"gaslimit", "45", big.NewInt(30_000_000)},
+		{"chainid", "46", big.NewInt(1)},
+		{"basefee", "48", big.NewInt(7)},
+		{"coinbase", "41", Address{0xc0}.Word()},
+		{"difficulty", "44", big.NewInt(0)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res := Execute(Config{Code: code(t, tc.code+returnTop), Gas: 100000, Block: block})
+			if res.Err != nil {
+				t.Fatalf("error: %v", res.Err)
+			}
+			if value(t, res).Cmp(tc.want) != 0 {
+				t.Fatalf("got %v want %v", value(t, res), tc.want)
+			}
+		})
+	}
+
+	// A zero Block reads as zeroes rather than failing.
+	res := Execute(Config{Code: code(t, "43"+returnTop), Gas: 100000})
+	if res.Err != nil || value(t, res).Sign() != 0 {
+		t.Fatalf("an unset block should read zero, got %v (%v)", value(t, res), res.Err)
+	}
+
+	// BLOCKHASH stays unimplemented: this interpreter has no chain to look it up
+	// in, and a hash of nothing would be a lie.
+	hash := Execute(Config{Code: code(t, "600040"), Gas: 100000})
+	if !errors.Is(hash.Err, ErrUnsupportedOpcode) {
+		t.Fatalf("BLOCKHASH should still be unsupported, got %v", hash.Err)
+	}
+}
