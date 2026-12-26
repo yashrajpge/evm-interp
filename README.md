@@ -25,7 +25,7 @@ Implemented: `STOP ADD MUL SUB DIV MOD EXP LT GT SLT SGT EQ ISZERO AND OR XOR
 NOT SHL SHR SAR SHA3 MLOAD MSTORE MSTORE8 SLOAD SSTORE JUMP JUMPI PC MSIZE GAS
 JUMPDEST PUSH0 PUSH1..PUSH32 DUP1..DUP16 SWAP1..SWAP16 POP CALLDATALOAD
 CALLDATASIZE CALLDATACOPY CODESIZE CODECOPY ADDRESS ORIGIN CALLER CALLVALUE
-BALANCE SELFBALANCE EXTCODESIZE EXTCODEHASH CALL DELEGATECALL STATICCALL
+BALANCE SELFBALANCE EXTCODESIZE EXTCODECOPY EXTCODEHASH CALL DELEGATECALL STATICCALL
 RETURNDATASIZE RETURNDATACOPY LOG0..LOG4 COINBASE TIMESTAMP NUMBER DIFFICULTY
 GASLIMIT CHAINID BASEFEE CREATE CREATE2 RETURN REVERT INVALID`.
 
@@ -146,8 +146,8 @@ gas comes back; a fault in the callee consumes everything it was given.
 
 ## Limits, plainly
 
-- No precompiles: a call to the addresses 1..9 reaches an account with no code
-  and does nothing, where mainnet would hash or verify a signature.
+- Six of the nine precompiles are missing, `ecrecover` among them, so signature
+  checking in a contract cannot work here yet.
 - Gas for a call is a flat 700 plus 9000 on a value transfer, with no cold/warm
   account access (EIP-2929). The 63/64 forwarding rule and the 2300 stipend are
   implemented.
@@ -172,6 +172,7 @@ evm/gas.go        the schedule, with the memory formula written out
 evm/keccak.go     Keccak-256 (not SHA3-256: the padding differs)
 evm/world.go      accounts: code, storage, balance, nonce
 evm/rlp.go        the two-item RLP a CREATE address needs
+evm/precompile.go SHA-256, identity and modexp
 cmd/evmrun/       a command that runs bytecode and prints the result
 evm/interp.go     the interpreter loop and every opcode
 evm/interp_test.go   unit tests, including a hand-assembled loop
