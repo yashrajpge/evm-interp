@@ -20,6 +20,9 @@ const (
 	GasCallStipend = 2300
 	GasBalance    = 100
 	GasExtCode    = 100
+	GasCreate     = 32000
+	GasCreateWord = 2
+	GasCodeDeposit = 200
 	GasLog        = 375
 	GasLogTopic   = 375
 	GasLogByte    = 8
