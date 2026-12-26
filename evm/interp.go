@@ -658,6 +658,103 @@ func runFrame(cfg Config, world *World, depth int) (res Result) {
 				return fail(err)
 			}
 
+		case op == 0xf0 || op == 0xf5: // CREATE CREATE2
+			if cfg.Static {
+				return fail(errors.New("CREATE in a static call"))
+			}
+			value, err1 := pop()
+			offsetWord, err2 := pop()
+			sizeWord, err3 := pop()
+			for _, e := range []error{err1, err2, err3} {
+				if e != nil {
+					return fail(e)
+				}
+			}
+			var salt *big.Int
+			if op == 0xf5 {
+				saltWord, err := pop()
+				if err != nil {
+					return fail(err)
+				}
+				salt = saltWord
+			}
+			off, size := asOffset(offsetWord), asOffset(sizeWord)
+			base := uint64(GasCreate) + GasCreateWord*((size+31)/32) + memoryCost(uint64(mem.Size()), off, size)
+			if op == 0xf5 {
+				base += GasKeccakWord * ((size + 31) / 32)
+			}
+			if !charge(base) {
+				return fail(ErrOutOfGas)
+			}
+			initCode := mem.Read(off, size)
+
+			// The address comes from the creator's nonce, or from the salt and
+			// the init code for CREATE2, which is why CREATE2 can be predicted.
+			var newAddress Address
+			if op == 0xf0 {
+				newAddress = CreateAddress(address, world.NextNonce(address))
+			} else {
+				newAddress = Create2Address(address, salt, initCode)
+			}
+			if existing := world.Account(newAddress); existing != nil && len(existing.Code) > 0 {
+				// A collision is a failure, not an overwrite.
+				returnData = nil
+				if err := push(new(big.Int)); err != nil {
+					return fail(err)
+				}
+				continue
+			}
+
+			forwarded := gas - gas/64
+			gas -= forwarded
+			created := runFrame(Config{
+				Code:    initCode,
+				Gas:     forwarded,
+				Address: newAddress.Word(),
+				Caller:  cfg.Address,
+				Value:   value,
+				Static:  cfg.Static,
+				Block:   cfg.Block,
+			}, world, depth+1)
+			res.Steps += created.Steps
+			returnData = created.Return
+
+			if created.Err != nil {
+				// A failed init code consumes everything it was given and the
+				// address is not created.
+				outcome := new(big.Int)
+				if err := push(outcome); err != nil {
+					return fail(err)
+				}
+				continue
+			}
+			gas += created.GasLeft
+			code := created.Return
+			deposit := uint64(GasCodeDeposit) * uint64(len(code))
+			if deposit > gas {
+				// Not enough gas left to store the code: the create fails and the
+				// gas is gone, which is the mainnet behaviour.
+				gas = 0
+				return fail(ErrOutOfGas)
+			}
+			gas -= deposit
+			world.SetCode(newAddress, code)
+			if value.Sign() != 0 {
+				from := world.account(address)
+				if from.Balance.Cmp(value) < 0 {
+					outcome := new(big.Int)
+					if err := push(outcome); err != nil {
+						return fail(err)
+					}
+					continue
+				}
+				from.Balance.Sub(from.Balance, value)
+				world.account(newAddress).Balance.Add(world.account(newAddress).Balance, value)
+			}
+			if err := push(newAddress.Word()); err != nil {
+				return fail(err)
+			}
+
 		case op == 0x3b: // EXTCODESIZE
 			addrWord, err := pop()
 			if err != nil {
