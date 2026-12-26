@@ -60,6 +60,15 @@ Two kinds of test:
   selector), across the 136-byte rate boundary, and against SHA3-256, which pads
   differently and would give a different answer if the padding byte changed.
 
+## Two files that are honest about the gaps
+
+- `docs/gas.md` lists what the schedule here matches on mainnet and what it does
+  not, with the reason: accurate storage pricing needs original slot values, a
+  warm/cold set that spans the transaction, and a refund counter, and doing one
+  without the others produces numbers that look more accurate than they are.
+- `docs/opcodes.md` is every opcode with its status, and what each missing one
+  would take. Six of the nine precompiles are on that list.
+
 ## What the vectors are not
 
 They are written by hand in the ethereum/tests format; they are **not** a copy of
