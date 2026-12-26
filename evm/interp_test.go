@@ -835,3 +835,142 @@ func TestCreateIsRefusedInAStaticCall(t *testing.T) {
 		t.Fatal("CREATE in a static frame should fail")
 	}
 }
+
+// --- precompiles ----------------------------------------------------------
+
+// precompileAddress is address 0x...0n, where the precompiles live.
+func precompileAddress(n byte) Address {
+	var address Address
+	address[19] = n
+	return address
+}
+
+func TestIdentityPrecompileCopiesItsInput(t *testing.T) {
+	p := newProg()
+	p.op(0x60, 0x2a)              // value 42 in memory 0
+	p.op(0x60, 0x00)
+	p.op(0x52)                    // MSTORE
+	p.push1(0x20)                 // retSize
+	p.push1(0x20)                 // retOffset
+	p.push1(0x20)                 // argsSize
+	p.push1(0x00)                 // argsOffset
+	p.push1(0x00)                 // value
+	p.pushAddress(precompileAddress(4)) // the identity precompile
+	p.push2(0xffff)
+	p.op(0xf1)                    // CALL
+	p.op(0x50)                    // POP the flag
+	p.op(0x60, 0x20, 0x60, 0x20, 0xf3) // RETURN the copy at 32
+
+	res := Execute(Config{Code: p.assemble(t), Gas: 200000})
+	if res.Err != nil {
+		t.Fatalf("error: %v", res.Err)
+	}
+	if len(res.Return) != 32 || res.Return[31] != 0x2a {
+		t.Fatalf("identity returned %x", res.Return)
+	}
+}
+
+func TestSha256Precompile(t *testing.T) {
+	// The empty input has a published SHA-256: e3b0c442...
+	p := newProg()
+	p.push1(0x20)
+	p.push1(0x00)
+	p.push1(0x00)
+	p.push1(0x00)
+	p.push1(0x00)
+	p.pushAddress(precompileAddress(2))
+	p.push2(0xffff)
+	p.op(0xf1)
+	p.op(0x50)
+	p.op(0x60, 0x20, 0x60, 0x00, 0xf3)
+
+	res := Execute(Config{Code: p.assemble(t), Gas: 200000})
+	if res.Err != nil {
+		t.Fatalf("error: %v", res.Err)
+	}
+	want := "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+	if hex.EncodeToString(res.Return) != want {
+		t.Fatalf("sha256 of nothing = %x", res.Return)
+	}
+}
+
+func TestModexpPrecompile(t *testing.T) {
+	// 3 ** 5 mod 7 = 5, with all three lengths one byte.
+	input := make([]byte, 96+3)
+	input[31] = 1
+	input[63] = 1
+	input[95] = 1
+	input[96] = 3
+	input[97] = 5
+	input[98] = 7
+	out, err := runPrecompile(5, input, 100000)
+	if err != nil {
+		t.Fatalf("modexp: %v", err)
+	}
+	if len(out) != 1 || out[0] != 5 {
+		t.Fatalf("3**5 mod 7 = %x, want 05", out)
+	}
+}
+
+func TestUnimplementedPrecompileFailsTheCall(t *testing.T) {
+	// ecrecover is address 0x01 and is not implemented, so the call must fail
+	// rather than return empty data as if it had worked.
+	p := newProg()
+	p.push1(0x00)
+	p.push1(0x00)
+	p.push1(0x00)
+	p.push1(0x00)
+	p.push1(0x00)
+	p.pushAddress(precompileAddress(1))
+	p.push2(0xffff)
+	p.op(0xf1)
+	p.op(0x60, 0x00)
+	p.op(0x52)
+	p.op(0x60, 0x20, 0x60, 0x00, 0xf3)
+
+	res := Execute(Config{Code: p.assemble(t), Gas: 200000})
+	if res.Err != nil {
+		t.Fatalf("error: %v", res.Err)
+	}
+	if value(t, res).Sign() != 0 {
+		t.Fatalf("an unimplemented precompile should fail the call, got %v", value(t, res))
+	}
+}
+
+func TestExtCodeCopy(t *testing.T) {
+	target := Address{0x77}
+	world := NewWorld()
+	world.SetCode(target, []byte{0xaa, 0xbb, 0xcc})
+
+	p := newProg()
+	p.push1(0x03) // size
+	p.push1(0x00) // offset in the target's code
+	p.push1(0x00) // dest in memory
+	p.pushAddress(target)
+	p.op(0x3c) // EXTCODECOPY
+	p.op(0x60, 0x03, 0x60, 0x00, 0xf3)
+
+	res := Execute(Config{Code: p.assemble(t), Gas: 100000, World: world})
+	if res.Err != nil {
+		t.Fatalf("error: %v", res.Err)
+	}
+	if !bytes.Equal(res.Return, []byte{0xaa, 0xbb, 0xcc}) {
+		t.Fatalf("EXTCODECOPY copied %x", res.Return)
+	}
+
+	// Copying past the end of the code pads with zeroes.
+	p = newProg()
+	p.push1(0x05) // size, longer than the code
+	p.push1(0x00)
+	p.push1(0x00)
+	p.pushAddress(target)
+	p.op(0x3c)
+	p.op(0x60, 0x05, 0x60, 0x00, 0xf3)
+	res = Execute(Config{Code: p.assemble(t), Gas: 100000, World: world})
+	if res.Err != nil {
+		t.Fatalf("error: %v", res.Err)
+	}
+	if !bytes.Equal(res.Return, []byte{0xaa, 0xbb, 0xcc, 0x00, 0x00}) {
+		t.Fatalf("EXTCODECOPY past the end gave %x", res.Return)
+	}
+}
