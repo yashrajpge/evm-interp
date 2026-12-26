@@ -531,6 +531,30 @@ func runFrame(cfg Config, world *World, depth int) (res Result) {
 				continue
 			}
 
+			// A precompile is code that lives outside the interpreter: run it
+			// here instead of opening a frame.
+			if number := PrecompileAddress(to); number != 0 {
+				out, preErr := runPrecompile(number, args, forwarded+stipend)
+				returnData = out
+				if preErr != nil {
+					// The call fails; whatever gas it was given is gone.
+					if err := push(new(big.Int)); err != nil {
+						return fail(err)
+					}
+					continue
+				}
+				gas += forwarded + stipend - precompileGas(number, args)
+				if retSize > 0 && len(out) > 0 {
+					chunk := make([]byte, retSize)
+					copy(chunk, out)
+					mem.Write(retOffset, chunk)
+				}
+				if err := push(big.NewInt(1)); err != nil {
+					return fail(err)
+				}
+				continue
+			}
+
 			child := Config{
 				Calldata: args,
 				Gas:      forwarded + stipend,
@@ -770,6 +794,26 @@ func runFrame(cfg Config, world *World, depth int) (res Result) {
 			if err := push(wordFromUint64(uint64(size))); err != nil {
 				return fail(err)
 			}
+
+		case op == 0x3c: // EXTCODECOPY
+			addrWord, err1 := pop()
+			destWord, err2 := pop()
+			srcWord, err3 := pop()
+			sizeWord, err4 := pop()
+			for _, e := range []error{err1, err2, err3, err4} {
+				if e != nil {
+					return fail(e)
+				}
+			}
+			dest, src, n := asOffset(destWord), asOffset(srcWord), asOffset(sizeWord)
+			if !charge(GasExtCode+GasCopyWord*((n+31)/32)+memoryCost(uint64(mem.Size()), dest, n)) {
+				return fail(ErrOutOfGas)
+			}
+			var code []byte
+			if account := world.Account(AddressFromWord(addrWord)); account != nil {
+				code = account.Code
+			}
+			mem.Write(dest, readPadded(code, src, n))
 
 		case op == 0x3f: // EXTCODEHASH
 			addrWord, err := pop()
