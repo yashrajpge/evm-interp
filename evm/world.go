@@ -37,6 +37,9 @@ type Account struct {
 	Code    []byte
 	Storage map[[32]byte]*big.Int
 	Balance *big.Int
+	// Nonce counts the contracts this account has created, which is half of
+	// what a CREATE address is derived from.
+	Nonce uint64
 }
 
 func newAccount() *Account {
@@ -62,6 +65,15 @@ func (w *World) SetCode(address Address, code []byte) {
 // SetBalance sets an account's balance.
 func (w *World) SetBalance(address Address, balance *big.Int) {
 	w.account(address).Balance = new(big.Int).Set(balance)
+}
+
+// Nonce returns an account's nonce, and increments it, which CREATE does before
+// deriving the new address.
+func (w *World) NextNonce(address Address) uint64 {
+	account := w.account(address)
+	nonce := account.Nonce
+	account.Nonce++
+	return nonce
 }
 
 // SetStorage writes a slot, for setting up a test.
