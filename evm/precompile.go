@@ -1,0 +1,114 @@
+package evm
+
+import (
+	"crypto/sha256"
+	"errors"
+	"math/big"
+)
+
+// Precompiles are the addresses 0x01..0x09, where a call runs built-in code
+// instead of bytecode. Three of the nine are implemented here: SHA-256, the
+// identity copy, and modular exponentiation. The rest say so rather than
+// returning a wrong answer.
+var (
+	ErrPrecompileNotImplemented = errors.New("precompile not implemented")
+	ErrPrecompileOutOfGas       = errors.New("precompile out of gas")
+)
+
+// PrecompileAddress returns the precompile number at an address, or 0 when the
+// address is not one of the nine.
+func PrecompileAddress(address Address) int {
+	for _, b := range address[:19] {
+		if b != 0 {
+			return 0
+		}
+	}
+	if address[19] >= 1 && address[19] <= 9 {
+		return int(address[19])
+	}
+	return 0
+}
+
+// precompileGas is the cost of a precompile call, in the mainnet schedule for
+// the three that are implemented.
+func precompileGas(number int, input []byte) uint64 {
+	words := uint64((len(input) + 31) / 32)
+	switch number {
+	case 2: // SHA-256
+		return 60 + 12*words
+	case 4: // identity
+		return 15 + 3*words
+	case 5: // modexp: a flat floor rather than EIP-2565's per-operation pricing
+		return 200 + 3*words
+	}
+	return 0
+}
+
+// runPrecompile executes a precompile and returns its output. A number that is
+// not implemented comes back as an error rather than as empty output, so a call
+// that depended on it fails instead of silently succeeding.
+func runPrecompile(number int, input []byte, gas uint64) ([]byte, error) {
+	cost := precompileGas(number, input)
+	if cost > gas {
+		return nil, ErrPrecompileOutOfGas
+	}
+	switch number {
+	case 2:
+		sum := sha256.Sum256(input)
+		return sum[:], nil
+	case 4:
+		return append([]byte(nil), input...), nil
+	case 5:
+		return modexp(input), nil
+	}
+	return nil, ErrPrecompileNotImplemented
+}
+
+// modexp implements the modular exponentiation precompile: input is three
+// 32-byte lengths followed by base, exponent and modulus. The exponent is read
+// as a big-endian integer of the declared length, which is the one piece of the
+// format that is easy to get wrong.
+func modexp(input []byte) []byte {
+	read := func(offset int) *big.Int {
+		if offset+32 > len(input) {
+			return new(big.Int)
+		}
+		return new(big.Int).SetBytes(input[offset : offset+32])
+	}
+	baseLen := read(0)
+	expLen := read(32)
+	modLen := read(64)
+	if !baseLen.IsUint64() || !expLen.IsUint64() || !modLen.IsUint64() {
+		return nil
+	}
+	base := new(big.Int)
+	exp := new(big.Int)
+	mod := new(big.Int)
+	offset := 96
+	take := func(length uint64) []byte {
+		if uint64(offset) >= uint64(len(input)) {
+			return nil
+		}
+		end := offset + int(length)
+		if end > len(input) {
+			end = len(input)
+		}
+		chunk := input[offset:end]
+		offset = end
+		return chunk
+	}
+	base.SetBytes(take(baseLen.Uint64()))
+	exp.SetBytes(take(expLen.Uint64()))
+	mod.SetBytes(take(modLen.Uint64()))
+	length := int(modLen.Uint64())
+	if length == 0 {
+		return nil
+	}
+	if mod.Sign() == 0 {
+		return make([]byte, length)
+	}
+	result := new(big.Int).Exp(base, exp, mod)
+	out := make([]byte, length)
+	result.FillBytes(out)
+	return out
+}
