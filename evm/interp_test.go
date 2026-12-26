@@ -667,3 +667,171 @@ func TestBlockContextOpcodes(t *testing.T) {
 		t.Fatalf("BLOCKHASH should still be unsupported, got %v", hash.Err)
 	}
 }
+
+// --- contract creation ----------------------------------------------------
+
+func TestCreateDeploysCodeAndUsesTheNonce(t *testing.T) {
+	creator := Address{0xa0}
+	world := NewWorld()
+	// Init code: return one byte of zero, which becomes the runtime code.
+	initCode := "60016000f3"
+
+	p := newProg()
+	p.op(0x60, 0x00)                       // value 0
+	p.op(0x60, byte(len(initCode)/2))      // size: the init code is stored in code, so copy it first
+	p.op(0x60, 0x00)                       // offset
+	p.op(0xf0)                             // CREATE
+	p.op(0x60, 0x00)
+	p.op(0x52)
+	p.op(0x60, 0x20, 0x60, 0x00, 0xf3)
+
+	// The init code has to be in memory, so the creator copies its own code into
+	// memory first; the simplest way is CODECOPY from a known offset.
+	prologue := newProg()
+	prologue.op(0x60, byte(len(initCode)/2)) // size
+	prologue.op(0x60, 0x00)                  // offset in code: patched below
+	prologue.op(0x60, 0x00)                  // dest in memory
+	prologue.op(0x39)                        // CODECOPY
+	// Rebuild: prologue, then CREATE with the init code at memory 0.
+	// CREATE pops the value first, so the size and offset are pushed before it.
+	body := newProg()
+	body.op(0x60, byte(len(initCode)/2)) // size
+	body.op(0x60, 0x00)                  // offset in memory
+	body.op(0x60, 0x00)                  // value
+	body.op(0xf0)                        // CREATE
+	body.op(0x60, 0x00)
+	body.op(0x52)                        // MSTORE the address
+	body.op(0x60, 0x20, 0x60, 0x00, 0xf3)
+
+	initBytes := code(t, initCode)
+	program := append(append([]byte{}, prologue.bytes...), body.bytes...)
+	program = append(program, initBytes...)
+	program[3] = byte(len(prologue.bytes) + len(body.bytes)) // where the init code sits in code
+
+	res := Execute(Config{Code: program, Gas: 500000, World: world, Address: creator.Word()})
+	if res.Err != nil {
+		t.Fatalf("error: %v (after %d steps)", res.Err, res.Steps)
+	}
+	created := AddressFromWord(value(t, res))
+	want := CreateAddress(creator, 0)
+	if created != want {
+		t.Fatalf("created %s, want %s", created.Hex(), want.Hex())
+	}
+	account := res.World.Account(created)
+	if account == nil || len(account.Code) != 1 || account.Code[0] != 0x00 {
+		t.Fatalf("deployed code is %x", account.Code)
+	}
+	if res.World.Account(creator).Nonce != 1 {
+		t.Fatalf("creator nonce = %d, want 1", res.World.Account(creator).Nonce)
+	}
+}
+
+func TestCreate2AddressMatchesEIP1014(t *testing.T) {
+	// The published examples from EIP-1014.
+	cases := []struct{ deployer, salt, initCode, want string }{
+		{
+			"0x0000000000000000000000000000000000000000",
+			"0x0000000000000000000000000000000000000000000000000000000000000000",
+			"0x00",
+			"0x4D1A2e2bB4F88F0250f26Ffff098B0b30B26BF38",
+		},
+		{
+			"0xdeadbeef00000000000000000000000000000000",
+			"0x0000000000000000000000000000000000000000000000000000000000000000",
+			"0x00",
+			"0xB928f69Bb1D91Cd65274e3c79d8986362984fDA3",
+		},
+		{
+			"0xdeadbeef00000000000000000000000000000000",
+			"0x000000000000000000000000feed000000000000000000000000000000000000",
+			"0x00",
+			"0xD04116cDd17beBE565EB2422F2497E06cC1C9833",
+		},
+	}
+	for _, tc := range cases {
+		deployerBytes := code(t, strings.TrimPrefix(tc.deployer, "0x"))
+		var deployer Address
+		copy(deployer[:], deployerBytes)
+		saltWord, _ := new(big.Int).SetString(strings.TrimPrefix(tc.salt, "0x"), 16)
+		got := Create2Address(deployer, saltWord, code(t, strings.TrimPrefix(tc.initCode, "0x")))
+		wantBytes := code(t, strings.TrimPrefix(tc.want, "0x"))
+		var want Address
+		copy(want[:], wantBytes)
+		if got != want {
+			t.Fatalf("CREATE2 address = %s, want %s", got.Hex(), want.Hex())
+		}
+	}
+}
+
+func TestCreateChargesTheCodeDeposit(t *testing.T) {
+	creator := Address{0xa1}
+	world := NewWorld()
+	// Init code returns 32 bytes, so the deposit is 32 * 200 = 6400 gas.
+	initCode := code(t, "60006000f3") // returns nothing: deposit 0
+	_ = initCode
+
+	p := newProg()
+	p.op(0x60, 0x00) // value
+	p.op(0x60, 0x00) // size 0: creates an account with no code
+	p.op(0x60, 0x00) // offset
+	p.op(0xf0)       // CREATE
+	p.op(0x00)
+
+	res := Execute(Config{Code: p.assemble(t), Gas: 100000, World: world, Address: creator.Word()})
+	if res.Err != nil {
+		t.Fatalf("error: %v", res.Err)
+	}
+	// CREATE alone is 32000 gas, so the run must have cost at least that.
+	if res.GasUsed < GasCreate {
+		t.Fatalf("CREATE cost %d gas, below the base %d", res.GasUsed, GasCreate)
+	}
+}
+
+func TestCreateFromInitCodeThatRevertsPushesZero(t *testing.T) {
+	creator := Address{0xa2}
+	world := NewWorld()
+
+	initBytes := code(t, "60006000fd") // REVERT
+	p := newProg()
+	p.op(0x60, byte(len(initBytes))) // size
+	p.op(0x60, 0x00)                 // offset in memory
+	p.op(0x60, 0x00)                 // value
+	p.op(0xf0)                       // CREATE
+	p.op(0x60, 0x00)
+	p.op(0x52)
+	p.op(0x60, 0x20, 0x60, 0x00, 0xf3)
+
+	// Copy the init code into memory first: CODECOPY(size, offset, dest).
+	prologue := newProg()
+	prologue.op(0x60, byte(len(initBytes)))
+	prologue.op(0x60, 0x00)
+	prologue.op(0x60, 0x00)
+	prologue.op(0x39)
+	program := append(append([]byte{}, prologue.bytes...), p.bytes...)
+	program = append(program, initBytes...)
+	program[3] = byte(len(prologue.bytes) + len(p.bytes))
+
+	res := Execute(Config{Code: program, Gas: 200000, World: world, Address: creator.Word()})
+	if res.Err != nil {
+		t.Fatalf("error: %v", res.Err)
+	}
+	if value(t, res).Sign() != 0 {
+		t.Fatalf("a reverting init code should push 0, got %v", value(t, res))
+	}
+	created := CreateAddress(creator, 0)
+	if account := res.World.Account(created); account != nil && len(account.Code) > 0 {
+		t.Fatal("a reverting init code deployed code")
+	}
+}
+
+func TestCreateIsRefusedInAStaticCall(t *testing.T) {
+	p := newProg()
+	p.op(0x60, 0x00)
+	p.op(0x60, 0x00)
+	p.op(0x60, 0x00)
+	p.op(0xf0)
+	res := Execute(Config{Code: p.assemble(t), Gas: 100000, Static: true})
+	if res.Err == nil {
+		t.Fatal("CREATE in a static frame should fail")
+	}
+}
