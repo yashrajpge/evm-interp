@@ -21,13 +21,14 @@ contract is deployed and there is no source to read.
 
 ## Opcodes
 
-Implemented: `STOP ADD MUL SUB DIV MOD EXP LT GT SLT SGT EQ ISZERO AND OR XOR
-NOT SHL SHR SAR SHA3 MLOAD MSTORE MSTORE8 SLOAD SSTORE JUMP JUMPI PC MSIZE GAS
-JUMPDEST PUSH0 PUSH1..PUSH32 DUP1..DUP16 SWAP1..SWAP16 POP CALLDATALOAD
-CALLDATASIZE CALLDATACOPY CODESIZE CODECOPY ADDRESS ORIGIN CALLER CALLVALUE
-BALANCE SELFBALANCE EXTCODESIZE EXTCODECOPY EXTCODEHASH CALL DELEGATECALL STATICCALL
+Implemented: `STOP ADD MUL SUB DIV SDIV MOD SMOD ADDMOD MULMOD EXP SIGNEXTEND
+LT GT SLT SGT EQ ISZERO AND OR XOR NOT BYTE SHL SHR SAR SHA3 MLOAD MSTORE
+MSTORE8 SLOAD SSTORE JUMP JUMPI PC MSIZE GAS JUMPDEST PUSH0 PUSH1..PUSH32
+DUP1..DUP16 SWAP1..SWAP16 POP CALLDATALOAD CALLDATASIZE CALLDATACOPY CODESIZE
+CODECOPY ADDRESS ORIGIN CALLER CALLVALUE GASPRICE BALANCE SELFBALANCE
+EXTCODESIZE EXTCODECOPY EXTCODEHASH CALL CALLCODE DELEGATECALL STATICCALL
 RETURNDATASIZE RETURNDATACOPY LOG0..LOG4 COINBASE TIMESTAMP NUMBER DIFFICULTY
-GASLIMIT CHAINID BASEFEE CREATE CREATE2 RETURN REVERT INVALID`.
+GASLIMIT CHAINID BASEFEE CREATE CREATE2 SELFDESTRUCT RETURN REVERT INVALID`.
 
 Not implemented, and it says so rather than guessing: `CREATE`, `CREATE2` and
 `CALLCODE`, the environment opcodes that need a block
@@ -156,7 +157,12 @@ gas comes back; a fault in the callee consumes everything it was given.
 ## Limits, plainly
 
 - Six of the nine precompiles are missing, `ecrecover` among them, so signature
-  checking in a contract cannot work here yet.
+  checking in a contract cannot work here yet. That is the single biggest gap:
+  most deployed contracts verify a signature somewhere.
+- `SELFDESTRUCT` deletes the account, which is the behaviour before EIP-6780. A
+  contract destroyed and recreated in one transaction keeps its address and
+  storage on mainnet since that EIP, and this interpreter does not model a
+  transaction, so it cannot tell the two cases apart.
 - Gas for a call is a flat 700 plus 9000 on a value transfer, with no cold/warm
   account access (EIP-2929). The 63/64 forwarding rule and the 2300 stipend are
   implemented.
