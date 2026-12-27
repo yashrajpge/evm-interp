@@ -1079,3 +1079,70 @@ func TestGasPriceOpcode(t *testing.T) {
 		t.Fatalf("an unset gas price should read zero, got %v (%v)", value(t, res), res.Err)
 	}
 }
+
+func TestCallCodeRunsTheCalleeAgainstThisStorage(t *testing.T) {
+	caller := Address{0xb0}
+	callee := Address{0xb1}
+	world := NewWorld()
+	// The callee stores its own address in slot 2; under CALLCODE that address is
+	// the caller's, because the code runs in the caller's context.
+	world.SetCode(callee, code(t, "30600255"))
+
+	p := newProg()
+	p.push1(0)   // retSize
+	p.push1(0)   // retOffset
+	p.push1(0)   // argsSize
+	p.push1(0)   // argsOffset
+	p.push1(0)   // value
+	p.pushAddress(callee)
+	p.push2(0xffff)
+	p.op(0xf2)   // CALLCODE
+	p.op(0x00)
+
+	res := Execute(Config{Code: p.assemble(t), Gas: 200000, World: world, Address: caller.Word()})
+	if res.Err != nil {
+		t.Fatalf("error: %v", res.Err)
+	}
+	var slot [32]byte
+	slot[31] = 2
+	account := res.World.Account(caller)
+	if account == nil || account.Storage[slot] == nil {
+		t.Fatal("callcode did not write the caller's storage")
+	}
+	if got := AddressFromWord(account.Storage[slot]); got != caller {
+		t.Fatalf("the code saw %s, want the caller %s", got.Hex(), caller.Hex())
+	}
+}
+
+func TestSelfdestructMovesTheBalanceAndDeletesTheAccount(t *testing.T) {
+	victim := Address{0xb2}
+	beneficiary := Address{0xb3}
+	world := NewWorld()
+	world.SetBalance(victim, big.NewInt(500))
+	world.SetBalance(beneficiary, big.NewInt(1))
+
+	p := newProg()
+	p.pushAddress(beneficiary)
+	p.op(0xff) // SELFDESTRUCT
+
+	res := Execute(Config{Code: p.assemble(t), Gas: 100000, World: world, Address: victim.Word()})
+	if res.Err != nil {
+		t.Fatalf("error: %v", res.Err)
+	}
+	if got := res.World.Account(beneficiary).Balance; got.Cmp(big.NewInt(501)) != 0 {
+		t.Fatalf("beneficiary balance = %v, want 501", got)
+	}
+	if account := res.World.Account(victim); account != nil {
+		t.Fatal("the account survived SELFDESTRUCT")
+	}
+}
+
+func TestSelfdestructIsRefusedInAStaticCall(t *testing.T) {
+	p := newProg()
+	p.push1(0)
+	p.op(0xff)
+	res := Execute(Config{Code: p.assemble(t), Gas: 100000, Static: true})
+	if res.Err == nil {
+		t.Fatal("SELFDESTRUCT in a static frame should fail")
+	}
+}
