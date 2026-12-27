@@ -8,10 +8,10 @@ instead of continuing on a wrong answer.
 | Range | Opcodes | Status |
 | --- | --- | --- |
 | `0x00` | `STOP` | implemented |
-| `0x01`-`0x0b` | `ADD MUL SUB DIV SDIV MOD SMOD ADDMOD MULMOD EXP SIGNEXTEND` | `ADD MUL SUB DIV MOD EXP` implemented; `SDIV SMOD ADDMOD MULMOD SIGNEXTEND` not |
-| `0x10`-`0x1d` | comparisons and bitwise | `LT GT SLT SGT EQ ISZERO AND OR XOR NOT SHL SHR SAR` implemented; `BYTE` not |
+| `0x01`-`0x0b` | `ADD MUL SUB DIV SDIV MOD SMOD ADDMOD MULMOD EXP SIGNEXTEND` | all implemented |
+| `0x10`-`0x1d` | comparisons and bitwise | all implemented: `LT GT SLT SGT EQ ISZERO AND OR XOR NOT BYTE SHL SHR SAR` |
 | `0x20` | `SHA3` | implemented (own Keccak-256) |
-| `0x30`-`0x3f` | environment and code | `ADDRESS BALANCE ORIGIN CALLER CALLVALUE CALLDATALOAD CALLDATASIZE CALLDATACOPY CODESIZE CODECOPY EXTCODESIZE EXTCODECOPY EXTCODEHASH RETURNDATASIZE RETURNDATACOPY` implemented; `GASPRICE` and `BLOCKHASH` not |
+| `0x30`-`0x3f` | environment and code | `ADDRESS BALANCE ORIGIN CALLER CALLVALUE CALLDATALOAD CALLDATASIZE CALLDATACOPY CODESIZE CODECOPY GASPRICE EXTCODESIZE EXTCODECOPY EXTCODEHASH RETURNDATASIZE RETURNDATACOPY` implemented; `BLOCKHASH` not |
 | `0x40`-`0x48` | block context | `COINBASE TIMESTAMP NUMBER DIFFICULTY GASLIMIT CHAINID BASEFEE` implemented |
 | `0x50`-`0x5b` | stack, memory, storage, flow | `POP MLOAD MSTORE MSTORE8 SLOAD SSTORE JUMP JUMPI PC MSIZE GAS JUMPDEST` implemented |
 | `0x5f`-`0x7f` | pushes | `PUSH0 PUSH1..PUSH32` implemented |
@@ -23,12 +23,8 @@ instead of continuing on a wrong answer.
 
 ## What is missing, and what it would take
 
-- `SDIV`, `SMOD`, `SIGNEXTEND`, `ADDMOD`, `MULMOD`, `BYTE`: each is a few lines.
-  They are missing because no vector here exercises them yet, not because they
-  are hard.
-- `GASPRICE` and `BLOCKHASH`: both need a transaction or a chain this
-  interpreter does not model. A hash of a block we do not have would be worse
-  than an unsupported opcode.
+- `BLOCKHASH`: needs a chain this interpreter does not model. A hash of a block
+  we do not have would be worse than an unsupported opcode.
 - `CALLCODE`: deprecated, and its behaviour is a mix of `CALL` and
   `DELEGATECALL`. Worth adding only once something needs it.
 - `SELFDESTRUCT`: needs account deletion and the post-EIP-6780 rules about when
