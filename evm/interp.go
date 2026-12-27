@@ -263,7 +263,7 @@ func runFrame(cfg Config, world *World, depth int) (res Result) {
 				return fail(err)
 			}
 
-		case op == 0x01 || op == 0x02 || op == 0x03 || op == 0x04 || op == 0x06: // ADD MUL SUB DIV MOD
+		case op == 0x01 || op == 0x02 || op == 0x03 || op == 0x04 || op == 0x05 || op == 0x06 || op == 0x07: // ADD MUL SUB DIV SDIV MOD SMOD
 			if !charge(GasVeryLow) {
 				return fail(ErrOutOfGas)
 			}
@@ -291,12 +291,53 @@ func runFrame(cfg Config, world *World, depth int) (res Result) {
 				} else {
 					out.Div(a, b)
 				}
+			case 0x05:
+				// SDIV and SMOD read both operands as two's complement and
+				// truncate toward zero, which is not what big.Int's Div does.
+				if b.Sign() == 0 {
+					out.SetInt64(0)
+				} else {
+					out.Quo(toSigned(a), toSigned(b))
+				}
 			case 0x06:
 				if b.Sign() == 0 {
 					out.SetInt64(0)
 				} else {
 					out.Mod(a, b)
 				}
+			case 0x07:
+				if b.Sign() == 0 {
+					out.SetInt64(0)
+				} else {
+					out.Rem(toSigned(a), toSigned(b))
+				}
+			}
+			if err := push(out); err != nil {
+				return fail(err)
+			}
+
+		case op == 0x08 || op == 0x09: // ADDMOD MULMOD
+			if !charge(GasMid) {
+				return fail(ErrOutOfGas)
+			}
+			a, err1 := pop()
+			b, err2 := pop()
+			modulus, err3 := pop()
+			for _, e := range []error{err1, err2, err3} {
+				if e != nil {
+					return fail(e)
+				}
+			}
+			out := new(big.Int)
+			if modulus.Sign() != 0 {
+				// The sum or product is taken at full precision and reduced
+				// afterwards, which is the point of these two: no 256-bit wrap.
+				if op == 0x08 {
+					out.Add(a, b)
+				} else {
+					out.Mul(a, b)
+				}
+				out.Mod(out, modulus)
 			}
 			if err := push(out); err != nil {
 				return fail(err)
