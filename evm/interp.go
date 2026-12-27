@@ -61,6 +61,9 @@ type Config struct {
 	// Block is the context the environment opcodes read. A zero Block gives
 	// zeroes, which is what a test that does not care about time wants.
 	Block Block
+	// GasPrice is what the transaction pays per unit of gas, for GASPRICE. It
+	// is transaction context rather than block context, so it sits here.
+	GasPrice *big.Int
 }
 
 // Block is the chain context a call can see. It is a value, not a chain: there
@@ -358,6 +361,68 @@ func runFrame(cfg Config, world *World, depth int) (res Result) {
 				return fail(ErrOutOfGas)
 			}
 			if err := push(new(big.Int).Exp(a, b, Word)); err != nil {
+				return fail(err)
+			}
+
+		case op == 0x0b: // SIGNEXTEND
+			if !charge(GasLow) {
+				return fail(ErrOutOfGas)
+			}
+			byteIndex, err1 := pop()
+			value, err2 := pop()
+			for _, e := range []error{err1, err2} {
+				if e != nil {
+					return fail(e)
+				}
+			}
+			out := new(big.Int).Set(value)
+			if byteIndex.IsUint64() && byteIndex.Uint64() < 31 {
+				bit := uint(8*byteIndex.Uint64() + 7)
+				mask := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), bit+1), big.NewInt(1))
+				if value.Bit(int(bit)) == 1 {
+					// Sign-extend: set every bit above the sign bit.
+					out.Set(new(big.Int).Sub(Word, big.NewInt(1)))
+					out.Xor(out, mask)
+					out.Or(out, value)
+				} else {
+					out.And(value, mask)
+				}
+			}
+			if err := push(out); err != nil {
+				return fail(err)
+			}
+
+		case op == 0x1a: // BYTE
+			if !charge(GasVeryLow) {
+				return fail(ErrOutOfGas)
+			}
+			index, err1 := pop()
+			value, err2 := pop()
+			for _, e := range []error{err1, err2} {
+				if e != nil {
+					return fail(e)
+				}
+			}
+			out := new(big.Int)
+			if index.IsUint64() && index.Uint64() < 32 {
+				// BYTE counts from the most significant end of the word.
+				shift := uint(8 * (31 - index.Uint64()))
+				out.Rsh(value, shift)
+				out.And(out, big.NewInt(0xff))
+			}
+			if err := push(out); err != nil {
+				return fail(err)
+			}
+
+		case op == 0x3a: // GASPRICE
+			if !charge(GasBase) {
+				return fail(ErrOutOfGas)
+			}
+			price := new(big.Int)
+			if cfg.GasPrice != nil {
+				price.Set(cfg.GasPrice)
+			}
+			if err := push(price); err != nil {
 				return fail(err)
 			}
 
