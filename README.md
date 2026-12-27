@@ -53,9 +53,14 @@ Two kinds of test:
 - **Vector tests** (`evm/vectors_test.go`) read files in the
   [ethereum/tests](https://github.com/ethereum/tests) VMTests shape from
   `tests/vectors/vm/`: `exec.code`, `exec.data`, `exec.gas`, `exec.value`,
-  `out`, `gas`, `post.storage`. 13 cases today, covering arithmetic and its
-  wrapping, storage round trips, calldata, `MSTORE8`, `CODESIZE`, `CALLVALUE`,
-  `SHA3` of an empty range and of a word, and an empty return.
+  `out`, `gas`, `post.storage`, plus an optional `world` of accounts to call
+  into, which is how a `CALL` can be a vector rather than a unit test. 18 cases
+  today across two files: arithmetic and its wrapping, signed division, `BYTE`,
+  `SIGNEXTEND`, storage round trips, calldata, `MSTORE8`, `CODESIZE`,
+  `CALLVALUE`, `SHA3`, an empty return, and two calls.
+- **Call vectors** (`tests/vectors/vm/calls.json`) put a contract in the `world`
+  field and call it, so a nested frame is checked by the same runner as
+  everything else.
 - **Keccak tests** (`evm/keccak_test.go`) pin the hash against published vectors
   (the empty string, `abc`, the fox sentence, and the `transfer(address,uint256)`
   selector), across the 136-byte rate boundary, and against SHA3-256, which pads
