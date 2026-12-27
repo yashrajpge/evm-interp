@@ -24,6 +24,10 @@ type vector struct {
 	} `json:"exec"`
 	Out  string `json:"out"`
 	Gas  string `json:"gas"`
+	// World is optional: accounts the case can call into, keyed by address.
+	World map[string]struct {
+		Code string `json:"code"`
+	} `json:"world"`
 	Post struct {
 		Storage map[string]string `json:"storage"`
 	} `json:"post"`
@@ -74,11 +78,22 @@ func TestVectorFiles(t *testing.T) {
 				if !ok && tc.Exec.Value != "" {
 					t.Fatalf("value %q is not hex", tc.Exec.Value)
 				}
+				world := NewWorld()
+				for addressHex, account := range tc.World {
+					raw := parseHex(t, "world address", addressHex)
+					if len(raw) != 20 {
+						t.Fatalf("world address %q is not 20 bytes", addressHex)
+					}
+					var address Address
+					copy(address[:], raw)
+					world.SetCode(address, parseHex(t, "world code for "+addressHex, account.Code))
+				}
 				res := Execute(Config{
 					Code:     parseHex(t, "code", tc.Exec.Code),
 					Calldata: parseHex(t, "data", tc.Exec.Data),
 					Gas:      gas.Uint64(),
 					Value:    value,
+					World:    world,
 				})
 				if res.Err != nil {
 					t.Fatalf("execution failed: %v", res.Err)
