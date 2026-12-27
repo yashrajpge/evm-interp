@@ -17,18 +17,18 @@ instead of continuing on a wrong answer.
 | `0x5f`-`0x7f` | pushes | `PUSH0 PUSH1..PUSH32` implemented |
 | `0x80`-`0x9f` | stack shuffles | `DUP1..DUP16 SWAP1..SWAP16` implemented |
 | `0xa0`-`0xa4` | logs | `LOG0..LOG4` implemented |
-| `0xf0`-`0xfa` | calls and creation | `CREATE CALL DELEGATECALL CREATE2 STATICCALL` implemented; `CALLCODE` not |
-| `0xf3`-`0xff` | halts | `RETURN REVERT INVALID` implemented; `SELFDESTRUCT` not |
+| `0xf0`-`0xfa` | calls and creation | `CREATE CALL CALLCODE DELEGATECALL CREATE2 STATICCALL` implemented |
+| `0xf3`-`0xff` | halts | `RETURN REVERT INVALID SELFDESTRUCT` implemented |
 | precompiles `0x01`-`0x09` | built-in contracts | `SHA256 (0x02) IDENTITY (0x04) MODEXP (0x05)` implemented; the other six are not |
 
 ## What is missing, and what it would take
 
 - `BLOCKHASH`: needs a chain this interpreter does not model. A hash of a block
   we do not have would be worse than an unsupported opcode.
-- `CALLCODE`: deprecated, and its behaviour is a mix of `CALL` and
-  `DELEGATECALL`. Worth adding only once something needs it.
-- `SELFDESTRUCT`: needs account deletion and the post-EIP-6780 rules about when
-  a balance actually moves.
+- `SELFDESTRUCT` moves the balance and deletes the account, which is the
+  pre-EIP-6780 behaviour: a contract that is destroyed and recreated in the same
+  transaction keeps its address and storage on mainnet since that EIP, and this
+  interpreter does not model a transaction, so it cannot make that distinction.
 - `ecrecover`, `ripemd160`, `blake2f`, `ecadd`, `ecmul`, `ecpairing`, `point
   evaluation`: real cryptography. `ecrecover` is the one that blocks contracts
   that verify signatures, which is most of them.
