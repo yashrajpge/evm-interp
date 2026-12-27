@@ -974,3 +974,61 @@ func TestExtCodeCopy(t *testing.T) {
 		t.Fatalf("EXTCODECOPY past the end gave %x", res.Return)
 	}
 }
+
+func TestSignedDivisionAndModulo(t *testing.T) {
+	minusTwo := "7f" + strings.Repeat("ff", 31) + "fe" // -2
+	// SDIV pops the top as the left operand: -2 / 3 truncates toward zero to 0,
+	// and 7 / -2 truncates to -3, which is the case a floor division gets wrong.
+	cases := []struct {
+		name string
+		code string
+		want *big.Int
+	}{
+		// The right operand is pushed first, so it sits below the left one.
+		{"sdiv negative over positive", "6003" + minusTwo + "05", big.NewInt(0)},                              // -2 / 3
+		{"sdiv positive over negative", minusTwo + "6007" + "05", new(big.Int).Sub(Word, big.NewInt(3))},      // 7 / -2
+		{"sdiv by zero", "6000" + "6007" + "05", big.NewInt(0)},
+		{"smod negative over positive", "6003" + minusTwo + "07", new(big.Int).Sub(Word, big.NewInt(2))},      // -2 % 3
+		{"smod positive over negative", minusTwo + "6007" + "07", big.NewInt(1)},                              // 7 % -2
+		{"smod by zero", "6000" + "6007" + "07", big.NewInt(0)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res := Execute(Config{Code: code(t, tc.code+returnTop), Gas: 100000})
+			if res.Err != nil {
+				t.Fatalf("error: %v", res.Err)
+			}
+			if value(t, res).Cmp(tc.want) != 0 {
+				t.Fatalf("got %v want %v", value(t, res), tc.want)
+			}
+		})
+	}
+}
+
+func TestAddModAndMulMod(t *testing.T) {
+	// ADDMOD pops the modulus last, so it is pushed first.
+	max := "7f" + strings.Repeat("ff", 32) // PUSH32 2^256-1
+	cases := []struct {
+		name string
+		code string
+		want *big.Int
+	}{
+		{"addmod", "6007" + "6003" + "6005" + "08", big.NewInt(1)},          // (5 + 3) % 7
+		{"addmod wraps past 2^256", "6002" + max + "6003" + "08", big.NewInt(0)}, // 3 + (2^256-1) is even
+		{"addmod by zero", "6000" + "6003" + "6005" + "08", big.NewInt(0)},
+		{"mulmod", "6007" + "6003" + "6005" + "09", big.NewInt(1)},          // (5 * 3) % 7
+		{"mulmod wraps past 2^256", "6007" + max + max + "09", big.NewInt(1)}, // (2^256-1)^2 % 7, since 2^256 = 1 mod 7
+		{"mulmod by zero", "6000" + "6003" + "6005" + "09", big.NewInt(0)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res := Execute(Config{Code: code(t, tc.code+returnTop), Gas: 100000})
+			if res.Err != nil {
+				t.Fatalf("error: %v", res.Err)
+			}
+			if value(t, res).Cmp(tc.want) != 0 {
+				t.Fatalf("got %v want %v", value(t, res), tc.want)
+			}
+		})
+	}
+}
