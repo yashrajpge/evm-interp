@@ -569,7 +569,7 @@ func runFrame(cfg Config, world *World, depth int) (res Result) {
 				return fail(err)
 			}
 
-		case op == 0xf1 || op == 0xf4 || op == 0xfa: // CALL DELEGATECALL STATICCALL
+		case op == 0xf1 || op == 0xf2 || op == 0xf4 || op == 0xfa: // CALL CALLCODE DELEGATECALL STATICCALL
 			// Stack order, top first: gas, address, value (CALL only), args
 			// offset, args size, return offset, return size.
 			gasLimitWord, err := pop()
@@ -581,7 +581,7 @@ func runFrame(cfg Config, world *World, depth int) (res Result) {
 				return fail(err)
 			}
 			var callValue *big.Int
-			if op == 0xf1 {
+			if op == 0xf1 || op == 0xf2 {
 				callValue, err = pop()
 				if err != nil {
 					return fail(err)
@@ -687,6 +687,13 @@ func runFrame(cfg Config, world *World, depth int) (res Result) {
 					world.account(to).Balance.Add(world.account(to).Balance, callValue)
 				}
 				child.Code = nil
+				if account := world.Account(to); account != nil {
+					child.Code = account.Code
+				}
+			case 0xf2: // CALLCODE: the callee's code against this frame's storage
+				child.Address = cfg.Address
+				child.Caller = cfg.Address
+				child.Value = callValue
 				if account := world.Account(to); account != nil {
 					child.Code = account.Code
 				}
@@ -1283,6 +1290,27 @@ func runFrame(cfg Config, world *World, depth int) (res Result) {
 			out.Reverted = true
 			out.Err = ErrReverted
 			return out
+
+		case op == 0xff: // SELFDESTRUCT
+			if cfg.Static {
+				return fail(errors.New("SELFDESTRUCT in a static call"))
+			}
+			beneficiaryWord, err := pop()
+			if err != nil {
+				return fail(err)
+			}
+			if !charge(GasSstoreKeep) {
+				return fail(ErrOutOfGas)
+			}
+			beneficiary := AddressFromWord(beneficiaryWord)
+			if account := world.Account(address); account != nil {
+				if account.Balance != nil && account.Balance.Sign() > 0 {
+					world.account(beneficiary).Balance.Add(world.account(beneficiary).Balance, account.Balance)
+				}
+				delete(world.Accounts, address)
+			}
+			// The rest of the code does not run: the account is gone.
+			return succeed(nil)
 
 		case op == 0xfe: // INVALID
 			return fail(ErrInvalidOpcode)
