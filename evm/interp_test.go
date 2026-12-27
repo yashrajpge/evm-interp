@@ -1032,3 +1032,50 @@ func TestAddModAndMulMod(t *testing.T) {
 		})
 	}
 }
+
+func TestSignExtendAndByte(t *testing.T) {
+	cases := []struct {
+		name string
+		code string
+		want *big.Int
+	}{
+		// SIGNEXTEND(0, 0xff) is -1, because the top bit of the low byte is set.
+		{"signextend a negative byte", "60ff" + "6000" + "0b", new(big.Int).Sub(Word, big.NewInt(1))},
+		// SIGNEXTEND(0, 0x7f) stays 0x7f.
+		{"signextend a positive byte", "607f" + "6000" + "0b", big.NewInt(0x7f)},
+		// An index of 31 or more leaves the value alone.
+		{"signextend past the word", "60ff" + "601f" + "0b", big.NewInt(0xff)},
+		// BYTE(31, x) is the least significant byte.
+		{"byte of the low end", "61ff00" + "601f" + "1a", big.NewInt(0x00)},
+		// BYTE(30, 0xff00) is 0xff.
+		{"byte of the high end of a short value", "61ff00" + "601e" + "1a", big.NewInt(0xff)},
+		// An index of 32 or more is zero.
+		{"byte past the word", "61ff00" + "6020" + "1a", big.NewInt(0)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res := Execute(Config{Code: code(t, tc.code+returnTop), Gas: 100000})
+			if res.Err != nil {
+				t.Fatalf("error: %v", res.Err)
+			}
+			if value(t, res).Cmp(tc.want) != 0 {
+				t.Fatalf("got %v want %v", value(t, res), tc.want)
+			}
+		})
+	}
+}
+
+func TestGasPriceOpcode(t *testing.T) {
+	res := Execute(Config{Code: code(t, "3a"+returnTop), Gas: 100000, GasPrice: big.NewInt(1_500_000_000)})
+	if res.Err != nil {
+		t.Fatalf("error: %v", res.Err)
+	}
+	if value(t, res).Cmp(big.NewInt(1_500_000_000)) != 0 {
+		t.Fatalf("GASPRICE = %v", value(t, res))
+	}
+	// An unset price reads zero rather than failing.
+	res = Execute(Config{Code: code(t, "3a"+returnTop), Gas: 100000})
+	if res.Err != nil || value(t, res).Sign() != 0 {
+		t.Fatalf("an unset gas price should read zero, got %v (%v)", value(t, res), res.Err)
+	}
+}
