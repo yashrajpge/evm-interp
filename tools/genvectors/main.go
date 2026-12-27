@@ -29,6 +29,10 @@ type vector struct {
 	} `json:"exec"`
 	Out  string `json:"out"`
 	Gas  string `json:"gas"`
+	// World is carried through untouched: the tool rewrites gas, not the case.
+	World map[string]struct {
+		Code string `json:"code"`
+	} `json:"world,omitempty"`
 	Post struct {
 		Storage map[string]string `json:"storage"`
 	} `json:"post"`
@@ -62,11 +66,22 @@ func main() {
 			tc := cases[name]
 			gas, _ := new(big.Int).SetString(strings.TrimPrefix(tc.Exec.Gas, "0x"), 16)
 			value, _ := new(big.Int).SetString(strings.TrimPrefix(tc.Exec.Value, "0x"), 16)
+			world := evm.NewWorld()
+			for addressHex, account := range tc.World {
+				raw := bytesOf(addressHex)
+				if len(raw) != 20 {
+					panic(fmt.Sprintf("%s: world address %q is not 20 bytes", name, addressHex))
+				}
+				var address evm.Address
+				copy(address[:], raw)
+				world.SetCode(address, bytesOf(account.Code))
+			}
 			res := evm.Execute(evm.Config{
 				Code:     bytesOf(tc.Exec.Code),
 				Calldata: bytesOf(tc.Exec.Data),
 				Gas:      gas.Uint64(),
 				Value:    value,
+				World:    world,
 			})
 			if res.Err != nil {
 				panic(fmt.Sprintf("%s: %v", name, res.Err))
