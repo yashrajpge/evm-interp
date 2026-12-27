@@ -12,6 +12,19 @@
    "storage": {}
   }
  },
+ "byte_of_a_word": {
+  "exec": {
+   "code": "61ff00601e1a60005260206000f3",
+   "data": "",
+   "gas": "0x186a0",
+   "value": "0x0"
+  },
+  "out": "0x00000000000000000000000000000000000000000000000000000000000000ff",
+  "gas": "0x18",
+  "post": {
+   "storage": {}
+  }
+ },
  "calldata_word": {
   "exec": {
    "code": "60003560005260206000f3",
@@ -105,6 +118,19 @@
    "storage": {}
   }
  },
+ "sdiv_truncates_toward_zero": {
+  "exec": {
+   "code": "7ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe60070560005260206000f3",
+   "data": "",
+   "gas": "0x186a0",
+   "value": "0x0"
+  },
+  "out": "0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffd",
+  "gas": "0x18",
+  "post": {
+   "storage": {}
+  }
+ },
  "sha3_of_an_empty_range": {
   "exec": {
    "code": "600060002060005260206000f3",
@@ -127,6 +153,19 @@
   },
   "out": "0xa9059cbb2ab09eb219583f4a59a5d0623ade346d962bcd4e46b11da047c9049b",
   "gas": "0x42",
+  "post": {
+   "storage": {}
+  }
+ },
+ "signextend_a_byte": {
+  "exec": {
+   "code": "60ff60000b60005260206000f3",
+   "data": "",
+   "gas": "0x186a0",
+   "value": "0x0"
+  },
+  "out": "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+  "gas": "0x1a",
   "post": {
    "storage": {}
   }
