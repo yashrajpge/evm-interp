@@ -7,9 +7,9 @@ import (
 )
 
 // Precompiles are the addresses 0x01..0x09, where a call runs built-in code
-// instead of bytecode. Three of the nine are implemented here: SHA-256, the
-// identity copy, and modular exponentiation. The rest say so rather than
-// returning a wrong answer.
+// instead of bytecode. Four of the nine are implemented here: ecrecover,
+// SHA-256, the identity copy, and modular exponentiation. The rest say so rather
+// than returning a wrong answer.
 var (
 	ErrPrecompileNotImplemented = errors.New("precompile not implemented")
 	ErrPrecompileOutOfGas       = errors.New("precompile out of gas")
@@ -34,6 +34,8 @@ func PrecompileAddress(address Address) int {
 func precompileGas(number int, input []byte) uint64 {
 	words := uint64((len(input) + 31) / 32)
 	switch number {
+	case 1: // ecrecover: 3000 flat
+		return 3000
 	case 2: // SHA-256
 		return 60 + 12*words
 	case 4: // identity
@@ -53,6 +55,8 @@ func runPrecompile(number int, input []byte, gas uint64) ([]byte, error) {
 		return nil, ErrPrecompileOutOfGas
 	}
 	switch number {
+	case 1:
+		return ecrecover(input), nil
 	case 2:
 		sum := sha256.Sum256(input)
 		return sum[:], nil
@@ -62,6 +66,40 @@ func runPrecompile(number int, input []byte, gas uint64) ([]byte, error) {
 		return modexp(input), nil
 	}
 	return nil, ErrPrecompileNotImplemented
+}
+
+// ecrecover reads hash, v, r and s from four 32-byte words and returns the
+// signing address, left-padded to a word. A signature that does not recover
+// returns empty output, which is what mainnet does: the call succeeds and the
+// caller sees nothing.
+func ecrecover(input []byte) []byte {
+	word := func(index int) []byte {
+		start := index * 32
+		out := make([]byte, 32)
+		if start < len(input) {
+			copy(out, input[start:])
+		}
+		return out
+	}
+	hash := word(0)
+	v := new(big.Int).SetBytes(word(1))
+	r := new(big.Int).SetBytes(word(2))
+	s := new(big.Int).SetBytes(word(3))
+	if !v.IsUint64() {
+		return nil
+	}
+	// v is 27 or 28 in the usual encoding, and 0 or 1 in some clients.
+	recoveryID := int(v.Uint64())
+	if recoveryID == 27 || recoveryID == 28 {
+		recoveryID -= 27
+	}
+	address := recoverAddress(hash, recoveryID, r, s)
+	if address == nil {
+		return nil
+	}
+	out := make([]byte, 32)
+	copy(out[12:], address[:])
+	return out
 }
 
 // modexp implements the modular exponentiation precompile: input is three
