@@ -124,8 +124,8 @@ func TestStorageRoundTrip(t *testing.T) {
 // prog is a tiny assembler so the loop test can talk about labels instead of
 // hand-counted program counters.
 type prog struct {
-	bytes  []byte
-	labels map[string]int
+	bytes   []byte
+	labels  map[string]int
 	patches map[string][]int
 }
 
@@ -170,26 +170,26 @@ func TestLoopSumsOneToTen(t *testing.T) {
 	p.op(0x55) // SSTORE 0 <- 0
 	p.push1(1) // i = 1
 	p.label("loop")
-	p.op(0x80)     // DUP1        [i, i]
-	p.push1(10)    //             [i, i, 10]
-	p.op(0x10)     // LT          [i, 10 < i]  (exit when i > 10)
+	p.op(0x80)  // DUP1        [i, i]
+	p.push1(10) //             [i, i, 10]
+	p.op(0x10)  // LT          [i, 10 < i]  (exit when i > 10)
 	p.jumpTo("end")
-	p.op(0x57)     // JUMPI
-	p.op(0x80)     // DUP1        [i, i]
+	p.op(0x57) // JUMPI
+	p.op(0x80) // DUP1        [i, i]
 	p.push1(0)
-	p.op(0x54)     // SLOAD       [i, i, sum]
-	p.op(0x01)     // ADD         [i, i+sum]
+	p.op(0x54) // SLOAD       [i, i, sum]
+	p.op(0x01) // ADD         [i, i+sum]
 	p.push1(0)
-	p.op(0x55)     // SSTORE 0 <- i+sum
+	p.op(0x55) // SSTORE 0 <- i+sum
 	p.push1(1)
-	p.op(0x01)     // ADD         [i+1]
+	p.op(0x01) // ADD         [i+1]
 	p.jumpTo("loop")
-	p.op(0x56)     // JUMP
+	p.op(0x56) // JUMP
 	p.label("end")
 	p.push1(0)
-	p.op(0x54) // SLOAD sum
-	p.op(0x90) // SWAP1 (bring the sum above the counter)
-	p.op(0x50) // POP   (drop the counter)
+	p.op(0x54)             // SLOAD sum
+	p.op(0x90)             // SWAP1 (bring the sum above the counter)
+	p.op(0x50)             // POP   (drop the counter)
 	p.op(0x60, 0x00, 0x52) // MSTORE 0 <- sum
 	p.op(0x60, 0x20, 0x60, 0x00, 0xf3)
 
@@ -407,15 +407,15 @@ func TestStaticCallCannotWrite(t *testing.T) {
 	world.SetCode(callee, code(t, "6009600755")) // SSTORE, which static forbids
 
 	p := newProg()
-	p.push1(0)         // retSize
-	p.push1(0)         // retOffset
-	p.push1(0)         // argsSize
-	p.push1(0)         // argsOffset
+	p.push1(0) // retSize
+	p.push1(0) // retOffset
+	p.push1(0) // argsSize
+	p.push1(0) // argsOffset
 	p.pushAddress(callee)
-	p.push2(0xffff)    // gas
-	p.op(0xfa)         // STATICCALL
-	p.op(0x60, 0x00)   // MSTORE offset 0
-	p.op(0x52)         // MSTORE the success flag
+	p.push2(0xffff)  // gas
+	p.op(0xfa)       // STATICCALL
+	p.op(0x60, 0x00) // MSTORE offset 0
+	p.op(0x52)       // MSTORE the success flag
 	p.op(0x60, 0x20, 0x60, 0x00, 0xf3)
 
 	res := Execute(Config{Code: p.assemble(t), Gas: 200000, World: world})
@@ -677,10 +677,10 @@ func TestCreateDeploysCodeAndUsesTheNonce(t *testing.T) {
 	initCode := "60016000f3"
 
 	p := newProg()
-	p.op(0x60, 0x00)                       // value 0
-	p.op(0x60, byte(len(initCode)/2))      // size: the init code is stored in code, so copy it first
-	p.op(0x60, 0x00)                       // offset
-	p.op(0xf0)                             // CREATE
+	p.op(0x60, 0x00)                  // value 0
+	p.op(0x60, byte(len(initCode)/2)) // size: the init code is stored in code, so copy it first
+	p.op(0x60, 0x00)                  // offset
+	p.op(0xf0)                        // CREATE
 	p.op(0x60, 0x00)
 	p.op(0x52)
 	p.op(0x60, 0x20, 0x60, 0x00, 0xf3)
@@ -700,7 +700,7 @@ func TestCreateDeploysCodeAndUsesTheNonce(t *testing.T) {
 	body.op(0x60, 0x00)                  // value
 	body.op(0xf0)                        // CREATE
 	body.op(0x60, 0x00)
-	body.op(0x52)                        // MSTORE the address
+	body.op(0x52) // MSTORE the address
 	body.op(0x60, 0x20, 0x60, 0x00, 0xf3)
 
 	initBytes := code(t, initCode)
@@ -847,18 +847,18 @@ func precompileAddress(n byte) Address {
 
 func TestIdentityPrecompileCopiesItsInput(t *testing.T) {
 	p := newProg()
-	p.op(0x60, 0x2a)              // value 42 in memory 0
+	p.op(0x60, 0x2a) // value 42 in memory 0
 	p.op(0x60, 0x00)
-	p.op(0x52)                    // MSTORE
-	p.push1(0x20)                 // retSize
-	p.push1(0x20)                 // retOffset
-	p.push1(0x20)                 // argsSize
-	p.push1(0x00)                 // argsOffset
-	p.push1(0x00)                 // value
+	p.op(0x52)                          // MSTORE
+	p.push1(0x20)                       // retSize
+	p.push1(0x20)                       // retOffset
+	p.push1(0x20)                       // argsSize
+	p.push1(0x00)                       // argsOffset
+	p.push1(0x00)                       // value
 	p.pushAddress(precompileAddress(4)) // the identity precompile
 	p.push2(0xffff)
-	p.op(0xf1)                    // CALL
-	p.op(0x50)                    // POP the flag
+	p.op(0xf1)                         // CALL
+	p.op(0x50)                         // POP the flag
 	p.op(0x60, 0x20, 0x60, 0x20, 0xf3) // RETURN the copy at 32
 
 	res := Execute(Config{Code: p.assemble(t), Gas: 200000})
@@ -985,11 +985,11 @@ func TestSignedDivisionAndModulo(t *testing.T) {
 		want *big.Int
 	}{
 		// The right operand is pushed first, so it sits below the left one.
-		{"sdiv negative over positive", "6003" + minusTwo + "05", big.NewInt(0)},                              // -2 / 3
-		{"sdiv positive over negative", minusTwo + "6007" + "05", new(big.Int).Sub(Word, big.NewInt(3))},      // 7 / -2
+		{"sdiv negative over positive", "6003" + minusTwo + "05", big.NewInt(0)},                         // -2 / 3
+		{"sdiv positive over negative", minusTwo + "6007" + "05", new(big.Int).Sub(Word, big.NewInt(3))}, // 7 / -2
 		{"sdiv by zero", "6000" + "6007" + "05", big.NewInt(0)},
-		{"smod negative over positive", "6003" + minusTwo + "07", new(big.Int).Sub(Word, big.NewInt(2))},      // -2 % 3
-		{"smod positive over negative", minusTwo + "6007" + "07", big.NewInt(1)},                              // 7 % -2
+		{"smod negative over positive", "6003" + minusTwo + "07", new(big.Int).Sub(Word, big.NewInt(2))}, // -2 % 3
+		{"smod positive over negative", minusTwo + "6007" + "07", big.NewInt(1)},                         // 7 % -2
 		{"smod by zero", "6000" + "6007" + "07", big.NewInt(0)},
 	}
 	for _, tc := range cases {
@@ -1013,10 +1013,10 @@ func TestAddModAndMulMod(t *testing.T) {
 		code string
 		want *big.Int
 	}{
-		{"addmod", "6007" + "6003" + "6005" + "08", big.NewInt(1)},          // (5 + 3) % 7
+		{"addmod", "6007" + "6003" + "6005" + "08", big.NewInt(1)},               // (5 + 3) % 7
 		{"addmod wraps past 2^256", "6002" + max + "6003" + "08", big.NewInt(0)}, // 3 + (2^256-1) is even
 		{"addmod by zero", "6000" + "6003" + "6005" + "08", big.NewInt(0)},
-		{"mulmod", "6007" + "6003" + "6005" + "09", big.NewInt(1)},          // (5 * 3) % 7
+		{"mulmod", "6007" + "6003" + "6005" + "09", big.NewInt(1)},            // (5 * 3) % 7
 		{"mulmod wraps past 2^256", "6007" + max + max + "09", big.NewInt(1)}, // (2^256-1)^2 % 7, since 2^256 = 1 mod 7
 		{"mulmod by zero", "6000" + "6003" + "6005" + "09", big.NewInt(0)},
 	}
@@ -1089,14 +1089,14 @@ func TestCallCodeRunsTheCalleeAgainstThisStorage(t *testing.T) {
 	world.SetCode(callee, code(t, "30600255"))
 
 	p := newProg()
-	p.push1(0)   // retSize
-	p.push1(0)   // retOffset
-	p.push1(0)   // argsSize
-	p.push1(0)   // argsOffset
-	p.push1(0)   // value
+	p.push1(0) // retSize
+	p.push1(0) // retOffset
+	p.push1(0) // argsSize
+	p.push1(0) // argsOffset
+	p.push1(0) // value
 	p.pushAddress(callee)
 	p.push2(0xffff)
-	p.op(0xf2)   // CALLCODE
+	p.op(0xf2) // CALLCODE
 	p.op(0x00)
 
 	res := Execute(Config{Code: p.assemble(t), Gas: 200000, World: world, Address: caller.Word()})
@@ -1144,5 +1144,73 @@ func TestSelfdestructIsRefusedInAStaticCall(t *testing.T) {
 	res := Execute(Config{Code: p.assemble(t), Gas: 100000, Static: true})
 	if res.Err == nil {
 		t.Fatal("SELFDESTRUCT in a static frame should fail")
+	}
+}
+
+// createWithInitCode runs CREATE with initCode appended to the program, so the
+// creator can CODECOPY it into memory. It returns the execution result.
+func createWithInitCode(t *testing.T, creator Address, world *World, initCode string, gas uint64) Result {
+	t.Helper()
+	initBytes := code(t, initCode)
+
+	prologue := newProg()
+	prologue.op(0x60, byte(len(initBytes))) // size
+	prologue.op(0x60, 0x00)                 // offset in code: patched below
+	prologue.op(0x60, 0x00)                 // dest in memory
+	prologue.op(0x39)                       // CODECOPY
+
+	body := newProg()
+	body.op(0x60, byte(len(initBytes))) // size
+	body.op(0x60, 0x00)                 // offset in memory
+	body.op(0x60, 0x00)                 // value
+	body.op(0xf0)                       // CREATE
+	body.op(0x60, 0x00)
+	body.op(0x52)
+	body.op(0x60, 0x20, 0x60, 0x00, 0xf3)
+
+	program := append(append([]byte{}, prologue.bytes...), body.bytes...)
+	program = append(program, initBytes...)
+	program[3] = byte(len(prologue.bytes) + len(body.bytes))
+	return Execute(Config{Code: program, Gas: gas, World: world, Address: creator.Word()})
+}
+
+func TestCreateRejectsCodeOverTheSizeLimit(t *testing.T) {
+	// EIP-170: 24576 bytes is the limit, so 24577 must fail. The init code
+	// returns that many zero bytes, which is more than the deposit could ever
+	// pay for, so the size check has to come first for this test to mean
+	// anything.
+	initCode := "6160016000f3" // PUSH2 0x6001, PUSH1 0, RETURN
+	res := createWithInitCode(t, Address{0xa2}, NewWorld(), initCode, 100000)
+	if res.Err == nil {
+		t.Fatalf("a 24577-byte contract was deployed; the limit is %d", MaxCodeSize)
+	}
+}
+
+func TestCreateAcceptsCodeAtTheSizeLimit(t *testing.T) {
+	// 24576 bytes exactly is allowed, so this one must deploy: it shows the
+	// check is the limit and not something smaller.
+	initCode := "6160006000f3" // PUSH2 0x6000, PUSH1 0, RETURN
+	res := createWithInitCode(t, Address{0xa3}, NewWorld(), initCode, 6000000)
+	if res.Err != nil {
+		t.Fatalf("a 24576-byte contract was rejected: %v", res.Err)
+	}
+	created := AddressFromWord(value(t, res))
+	account := res.World.Account(created)
+	if account == nil || len(account.Code) != MaxCodeSize {
+		got := -1
+		if account != nil {
+			got = len(account.Code)
+		}
+		t.Fatalf("deployed code is %d bytes, want %d", got, MaxCodeSize)
+	}
+}
+
+func TestCreateRejectsCodeStartingWithEF(t *testing.T) {
+	// EIP-3541: 0xEF is reserved for EOF, so code that starts with it cannot be
+	// deployed even though its length is fine.
+	initCode := "60ef60005360016000f3" // MSTORE8 0xEF at 0, return that one byte
+	res := createWithInitCode(t, Address{0xa4}, NewWorld(), initCode, 200000)
+	if res.Err == nil {
+		t.Fatal("code starting with 0xEF was deployed")
 	}
 }
