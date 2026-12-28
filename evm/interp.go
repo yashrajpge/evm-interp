@@ -760,7 +760,7 @@ func runFrame(cfg Config, world *World, depth int) (res Result) {
 			if src+n < src || src+n > uint64(len(returnData)) {
 				return fail(errors.New("RETURNDATACOPY past the end of the return data"))
 			}
-			if !charge(GasVeryLow+GasCopyWord*((n+31)/32)+memoryCost(uint64(mem.Size()), dest, n)) {
+			if !charge(GasVeryLow + GasCopyWord*((n+31)/32) + memoryCost(uint64(mem.Size()), dest, n)) {
 				return fail(ErrOutOfGas)
 			}
 			chunk := make([]byte, n)
@@ -867,6 +867,17 @@ func runFrame(cfg Config, world *World, depth int) (res Result) {
 			}
 			gas += created.GasLeft
 			code := created.Return
+			// EIP-170 caps a contract's runtime code at 24576 bytes and EIP-3541
+			// reserves the 0xEF first byte for EOF, so neither may be deployed.
+			// Both fail the create with all of its gas spent, as mainnet does.
+			if len(code) > MaxCodeSize {
+				gas = 0
+				return fail(ErrOutOfGas)
+			}
+			if len(code) > 0 && code[0] == 0xEF {
+				gas = 0
+				return fail(ErrOutOfGas)
+			}
 			deposit := uint64(GasCodeDeposit) * uint64(len(code))
 			if deposit > gas {
 				// Not enough gas left to store the code: the create fails and the
@@ -919,7 +930,7 @@ func runFrame(cfg Config, world *World, depth int) (res Result) {
 				}
 			}
 			dest, src, n := asOffset(destWord), asOffset(srcWord), asOffset(sizeWord)
-			if !charge(GasExtCode+GasCopyWord*((n+31)/32)+memoryCost(uint64(mem.Size()), dest, n)) {
+			if !charge(GasExtCode + GasCopyWord*((n+31)/32) + memoryCost(uint64(mem.Size()), dest, n)) {
 				return fail(ErrOutOfGas)
 			}
 			var code []byte
@@ -1192,7 +1203,7 @@ func runFrame(cfg Config, world *World, depth int) (res Result) {
 				return fail(err3)
 			}
 			dest, src, n := asOffset(destOffset), asOffset(srcOffset), asOffset(size)
-			if !charge(GasVeryLow+GasCopyWord*((n+31)/32)+memoryCost(uint64(mem.Size()), dest, n)) {
+			if !charge(GasVeryLow + GasCopyWord*((n+31)/32) + memoryCost(uint64(mem.Size()), dest, n)) {
 				return fail(ErrOutOfGas)
 			}
 			mem.Write(dest, readPadded(cfg.Calldata, src, n))
@@ -1219,7 +1230,7 @@ func runFrame(cfg Config, world *World, depth int) (res Result) {
 				return fail(err3)
 			}
 			dest, src, n := asOffset(destOffset), asOffset(srcOffset), asOffset(size)
-			if !charge(GasVeryLow+GasCopyWord*((n+31)/32)+memoryCost(uint64(mem.Size()), dest, n)) {
+			if !charge(GasVeryLow + GasCopyWord*((n+31)/32) + memoryCost(uint64(mem.Size()), dest, n)) {
 				return fail(ErrOutOfGas)
 			}
 			mem.Write(dest, readPadded(cfg.Code, src, n))
