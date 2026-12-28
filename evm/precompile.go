@@ -7,9 +7,9 @@ import (
 )
 
 // Precompiles are the addresses 0x01..0x09, where a call runs built-in code
-// instead of bytecode. Four of the nine are implemented here: ecrecover,
-// SHA-256, the identity copy, and modular exponentiation. The rest say so rather
-// than returning a wrong answer.
+// instead of bytecode. Five of the nine are implemented here: ecrecover,
+// SHA-256, RIPEMD-160, the identity copy, and modular exponentiation. The rest
+// say so rather than returning a wrong answer.
 var (
 	ErrPrecompileNotImplemented = errors.New("precompile not implemented")
 	ErrPrecompileOutOfGas       = errors.New("precompile out of gas")
@@ -38,6 +38,8 @@ func precompileGas(number int, input []byte) uint64 {
 		return 3000
 	case 2: // SHA-256
 		return 60 + 12*words
+	case 3: // RIPEMD-160
+		return 600 + 120*words
 	case 4: // identity
 		return 15 + 3*words
 	case 5: // modexp: a flat floor rather than EIP-2565's per-operation pricing
@@ -60,6 +62,14 @@ func runPrecompile(number int, input []byte, gas uint64) ([]byte, error) {
 	case 2:
 		sum := sha256.Sum256(input)
 		return sum[:], nil
+	case 3:
+		// RIPEMD-160 produces 20 bytes; the precompile returns them
+		// left-padded to a full word, which is the one thing about it that is
+		// easy to get wrong.
+		sum := ripemd160Sum(input)
+		out := make([]byte, 32)
+		copy(out[12:], sum[:])
+		return out, nil
 	case 4:
 		return append([]byte(nil), input...), nil
 	case 5:
