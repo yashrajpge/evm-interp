@@ -19,7 +19,7 @@ instead of continuing on a wrong answer.
 | `0xa0`-`0xa4` | logs | `LOG0..LOG4` implemented |
 | `0xf0`-`0xfa` | calls and creation | `CREATE CALL CALLCODE DELEGATECALL CREATE2 STATICCALL` implemented |
 | `0xf3`-`0xff` | halts | `RETURN REVERT INVALID SELFDESTRUCT` implemented |
-| precompiles `0x01`-`0x09` | built-in contracts | `SHA256 (0x02) IDENTITY (0x04) MODEXP (0x05)` implemented; the other six are not |
+| precompiles `0x01`-`0x09` | built-in contracts | `ECRECOVER (0x01) SHA256 (0x02) IDENTITY (0x04) MODEXP (0x05)` implemented; the other five are not |
 
 ## What is missing, and what it would take
 
@@ -29,6 +29,8 @@ instead of continuing on a wrong answer.
   pre-EIP-6780 behaviour: a contract that is destroyed and recreated in the same
   transaction keeps its address and storage on mainnet since that EIP, and this
   interpreter does not model a transaction, so it cannot make that distinction.
-- `ecrecover`, `ripemd160`, `blake2f`, `ecadd`, `ecmul`, `ecpairing`, `point
-  evaluation`: real cryptography. `ecrecover` is the one that blocks contracts
-  that verify signatures, which is most of them.
+- `ripemd160`, `blake2f`, `ecadd`, `ecmul`, `ecpairing`, `point evaluation`:
+  real cryptography, each a self-contained job. `ecrecover` is done: the curve
+  arithmetic is in `evm/secp256k1.go` and the tests recover the sender of a real
+  mainnet transaction and the published addresses for private keys 1 and 2, so
+  the derivation is checked against something outside this repository.
