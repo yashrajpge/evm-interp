@@ -4,25 +4,28 @@ package evm
 // documented approximation where it is not. The README lists what is exact and
 // what is not; the numbers here are the ones the tests pin.
 const (
-	GasZero       = 0
-	GasBase       = 2
-	GasVeryLow    = 3
-	GasLow        = 5
-	GasMid        = 8
-	GasHigh       = 10
-	GasExp        = 10
-	GasExpByte    = 50
-	GasCopyWord   = 3
-	GasMemoryWord = 3
-	GasJumpdest   = 1
-	GasCall       = 700
-	GasCallValue  = 9000
+	GasZero        = 0
+	GasBase        = 2
+	GasVeryLow     = 3
+	GasLow         = 5
+	GasMid         = 8
+	GasHigh        = 10
+	GasExp         = 10
+	GasExpByte     = 50
+	GasCopyWord    = 3
+	GasMemoryWord  = 3
+	GasJumpdest    = 1
+	GasCall        = 700
+	GasCallValue   = 9000
 	GasCallStipend = 2300
-	GasBalance    = 100
-	GasExtCode    = 100
-	GasCreate     = 32000
-	GasCreateWord = 2
+	GasBalance     = 100
+	GasExtCode     = 100
+	GasCreate      = 32000
+	GasCreateWord  = 2
 	GasCodeDeposit = 200
+
+	// MaxCodeSize is EIP-170's limit on a contract's runtime code, in bytes.
+	MaxCodeSize   = 24576
 	GasLog        = 375
 	GasLogTopic   = 375
 	GasLogByte    = 8
