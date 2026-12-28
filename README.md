@@ -30,13 +30,15 @@ EXTCODESIZE EXTCODECOPY EXTCODEHASH CALL CALLCODE DELEGATECALL STATICCALL
 RETURNDATASIZE RETURNDATACOPY LOG0..LOG4 COINBASE TIMESTAMP NUMBER DIFFICULTY
 GASLIMIT CHAINID BASEFEE CREATE CREATE2 SELFDESTRUCT RETURN REVERT INVALID`.
 
-Not implemented, and it says so rather than guessing: `CREATE`, `CREATE2` and
-`CALLCODE`, the environment opcodes that need a block
-(`BLOCKHASH`, `COINBASE`, `TIMESTAMP`, `NUMBER`, `DIFFICULTY`, `GASLIMIT`,
-`CHAINID`), `EXTCODECOPY`, `ORIGIN` is present but the precompiles are not: an
-address in 1..9 is just an account with no code. Each one fails with `opcode not implemented` and the
-opcode, at the program counter, so a run stops at the first thing it cannot do
-instead of quietly producing a wrong answer.
+Not implemented, and it says so rather than guessing: `BLOCKHASH`, which needs a
+chain this interpreter does not model. Five of the nine precompiles are also
+missing: `ripemd160` (0x03), `blake2f` (0x09) and the three alt_bn128 curve
+operations (0x06, 0x07, 0x08) plus point evaluation (0x0a) have no
+implementation, and a call to one fails the frame with `precompile not
+implemented` rather than returning empty data as if it had worked. Every
+unsupported opcode fails with `opcode not implemented` and the opcode, at the
+program counter, so a run stops at the first thing it cannot do instead of
+quietly producing a wrong answer.
 
 ## Verified
 
@@ -73,7 +75,7 @@ Two kinds of test:
   warm/cold set that spans the transaction, and a refund counter, and doing one
   without the others produces numbers that look more accurate than they are.
 - `docs/opcodes.md` is every opcode with its status, and what each missing one
-  would take. Six of the nine precompiles are on that list.
+  would take. Five of the nine precompiles are on that list.
 
 ## What the vectors are not
 
@@ -161,9 +163,15 @@ gas comes back; a fault in the callee consumes everything it was given.
 
 ## Limits, plainly
 
-- Six of the nine precompiles are missing, `ecrecover` among them, so signature
-  checking in a contract cannot work here yet. That is the single biggest gap:
-  most deployed contracts verify a signature somewhere.
+- Five of the nine precompiles are missing: `ripemd160`, `blake2f`, `ecadd`,
+  `ecmul` and `ecpairing` (and point evaluation at 0x0a). `ecrecover` works and
+  is checked against a real mainnet transaction, so signature checking in a
+  contract does run here.
+- A create that would deploy more than 24576 bytes of code, or code starting
+  with `0xEF`, fails and consumes its gas: EIP-170 and EIP-3541. The failing
+  create ends the frame here rather than returning zero to the caller with the
+  forwarded gas spent, which is a small difference from mainnet and is written
+  down rather than hidden.
 - `SELFDESTRUCT` deletes the account, which is the behaviour before EIP-6780. A
   contract destroyed and recreated in one transaction keeps its address and
   storage on mainnet since that EIP, and this interpreter does not model a
@@ -177,7 +185,8 @@ gas comes back; a fault in the callee consumes everything it was given.
   original-value tracking and therefore no accurate refund accounting.
 - Gas is exact for the opcodes whose costs are pinned in `evm/gas.go` and
   approximate for storage, as above.
-- No precompiles, no create, no code deposit cost, no EIP-3860 init-code limit.
+- No EIP-3860 init-code limit or init-code word cost; the EIP-170 size limit and
+  the EIP-3541 `0xEF` rule are enforced.
 - Single-threaded, one call at a time, no state trie, no block context.
 
 The point of the repo is the part that is done and checked. The list above is
@@ -192,7 +201,8 @@ evm/gas.go        the schedule, with the memory formula written out
 evm/keccak.go     Keccak-256 (not SHA3-256: the padding differs)
 evm/world.go      accounts: code, storage, balance, nonce
 evm/rlp.go        the two-item RLP a CREATE address needs
-evm/precompile.go SHA-256, identity and modexp
+evm/precompile.go ecrecover, SHA-256, identity and modexp
+evm/secp256k1.go  the curve arithmetic ecrecover needs, and recovery itself
 cmd/evmrun/       a command that runs bytecode and prints the result
 evm/interp.go     the interpreter loop and every opcode
 evm/interp_test.go   unit tests, including a hand-assembled loop
