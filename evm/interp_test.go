@@ -913,7 +913,7 @@ func TestModexpPrecompile(t *testing.T) {
 }
 
 func TestUnimplementedPrecompileFailsTheCall(t *testing.T) {
-	// ripemd160 is address 0x03 and is not implemented, so the call must fail
+	// ecadd is address 0x06 and is not implemented, so the call must fail
 	// rather than return empty data as if it had worked.
 	p := newProg()
 	p.push1(0x00)
@@ -921,7 +921,7 @@ func TestUnimplementedPrecompileFailsTheCall(t *testing.T) {
 	p.push1(0x00)
 	p.push1(0x00)
 	p.push1(0x00)
-	p.pushAddress(precompileAddress(3))
+	p.pushAddress(precompileAddress(6))
 	p.push2(0xffff)
 	p.op(0xf1)
 	p.op(0x60, 0x00)
