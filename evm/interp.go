@@ -107,6 +107,9 @@ type Result struct {
 	// Access is the EIP-2929 set this execution used, so a caller can see what
 	// stayed warm and a test can check it.
 	Access *AccessSet
+	// GasRefund is what EIP-3529 lets the transaction take back: the refund
+	// counter, capped at a fifth of the gas used.
+	GasRefund uint64
 }
 
 func keyFromWord(v *big.Int) [32]byte {
@@ -121,6 +124,18 @@ func Execute(cfg Config) Result {
 	world := cfg.World.Clone()
 	res := runFrame(cfg, world, 0)
 	res.World = world
+	// EIP-3529: a transaction may take back at most a fifth of what it spent,
+	// whatever the counter says.
+	if res.Err == nil && res.Access != nil {
+		refund := res.Access.RefundNow()
+		if refund > 0 {
+			capped := uint64(refund)
+			if limit := res.GasUsed / GasRefundQuotient; capped > limit {
+				capped = limit
+			}
+			res.GasRefund = capped
+		}
+	}
 	return res
 }
 
@@ -166,6 +181,7 @@ func runFrame(cfg Config, world *World, depth int) (res Result) {
 	for key, value := range store {
 		snapshot[key] = new(big.Int).Set(value)
 	}
+	refundAtEntry := access.RefundNow()
 	rollback := func() {
 		for key := range store {
 			delete(store, key)
@@ -173,6 +189,9 @@ func runFrame(cfg Config, world *World, depth int) (res Result) {
 		for key, value := range snapshot {
 			store[key] = value
 		}
+		// A reverted frame takes its refunds back with it, which is why the
+		// counter lives on the shared set rather than in the frame.
+		access.SetRefund(refundAtEntry)
 	}
 	publish := func() {
 		res.Storage = make(map[[32]byte]*big.Int, len(store))
@@ -1125,17 +1144,52 @@ func runFrame(cfg Config, world *World, depth int) (res Result) {
 				return fail(err2)
 			}
 			slot := keyFromWord(key)
-			// EIP-2929: the first touch of a slot in this execution costs the
-			// cold price on top of the write itself.
-			if access.TouchSlot(address, slot) && !charge(ColdSloadCost) {
-				return fail(ErrOutOfGas)
+			cold := access.TouchSlot(address, slot)
+			// EIP-2200 prices a write against the value the slot held when the
+			// transaction started, so the first touch records it before any
+			// write can change it.
+			original := access.RecordOriginal(address, slot, store[slot])
+			current := store[slot]
+			if current == nil {
+				current = new(big.Int)
 			}
-			current, ok := store[slot]
-			cost := uint64(GasSstoreKeep)
-			if !ok || current.Sign() == 0 {
-				if value.Sign() != 0 {
+			var cost uint64
+			switch {
+			case current.Cmp(value) == 0:
+				// Writing the value that is already there is a read.
+				cost = WarmStorageReadCost
+			case original.Cmp(current) == 0:
+				// The slot is still as the transaction found it.
+				if original.Sign() == 0 {
 					cost = GasSstoreSet
+				} else {
+					cost = GasSstoreKeep
+					if value.Sign() == 0 {
+						access.AddRefund(GasSstoreClearsSchedule)
+					}
 				}
+			default:
+				// A second write in the same transaction: cheap, with the
+				// refunds adjusted so the pair settles at what one write costs.
+				cost = WarmStorageReadCost
+				if original.Sign() != 0 {
+					if current.Sign() == 0 {
+						access.AddRefund(-GasSstoreClearsSchedule)
+					}
+					if value.Sign() == 0 {
+						access.AddRefund(GasSstoreClearsSchedule)
+					}
+				}
+				if original.Cmp(value) == 0 {
+					if original.Sign() == 0 {
+						access.AddRefund(int64(GasSstoreSet - WarmStorageReadCost))
+					} else {
+						access.AddRefund(int64(GasSstoreKeep - WarmStorageReadCost))
+					}
+				}
+			}
+			if cold {
+				cost += ColdSloadCost
 			}
 			if !charge(cost) {
 				return fail(ErrOutOfGas)
