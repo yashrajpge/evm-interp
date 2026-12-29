@@ -91,12 +91,13 @@ pins the schedule so a change that makes execution cheaper or dearer fails a
 test. It is not evidence of mainnet gas parity, and the gas schedule here is
 already known to differ in two places:
 
-- `SSTORE` uses a flat 20,000 for a zero-to-nonzero write and 5,000 otherwise,
-  plus the cold-slot surcharge. Mainnet, since EIP-2200 and EIP-3529, also
-  prices the write against the slot's original value and refunds a cleared slot.
-- Gas figures come from the warm/cold access set, which is exact; what is not
-  modelled is the refund counter, so a program that clears storage is charged
-  more here than mainnet would charge it.
+- `SSTORE` follows EIP-2200: a write is priced against the value the slot held
+  when the execution started, a second write to the same slot is a read, and
+  clearing a slot earns the EIP-3529 refund. The refund counter is rolled back
+  with a revert and capped at a fifth of the gas used.
+- Gas figures come from the warm/cold access set and the refund counter, both of
+  which span the whole execution. What they do not include is anything outside
+  the opcode schedule: the transaction base fee, calldata and access-list costs.
 
 ## Keccak, and why it is here rather than imported
 
@@ -180,13 +181,13 @@ gas comes back; a fault in the callee consumes everything it was given.
 - Gas for a call and for account access follows EIP-2929: 2600 the first time an
   address is touched, 100 after that, plus 9000 on a value transfer. The 63/64
   forwarding rule and the 2300 stipend are implemented.
-- Storage writes are not priced by original value and nothing is refunded
-  (EIP-2200, EIP-3529), so clearing a slot costs more here than on mainnet.
+- A transaction here is a single call: there is no base fee, no calldata cost and
+  no access list, so the total is an execution total and not a mainnet bill.
 - Storage is a flat map of slots, so a mapping's slot has to be computed by the
   caller: `SHA3` works, but nothing here knows a contract's storage layout.
-- Storage is a map of 32-byte slots held in memory; there is no trie and no
-  original-value tracking, so a write cannot be priced against what the slot
-  held before the transaction and nothing can be refunded.
+- Storage is a map of 32-byte slots held in memory. The original value of each
+  slot is tracked for gas, but there is no trie, so nothing here produces a state
+  root.
 - Gas is exact for the opcodes whose costs are pinned in `evm/gas.go` and
   approximate for storage, as above.
 - No EIP-3860 init-code limit or init-code word cost; the EIP-170 size limit and
@@ -202,7 +203,7 @@ what a reader should hold against it.
 evm/stack.go      the 1024-deep operand stack, top-first access
 evm/memory.go     byte-addressable memory that grows in words
 evm/gas.go        the schedule, with the memory formula written out
-evm/access.go     the EIP-2929 warm/cold set, shared by every frame
+evm/access.go     the warm/cold set, the original slot values and the refund counter
 evm/keccak.go     Keccak-256 (not SHA3-256: the padding differs)
 evm/world.go      accounts: code, storage, balance, nonce
 evm/rlp.go        the two-item RLP a CREATE address needs
