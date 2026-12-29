@@ -55,6 +55,12 @@ type Config struct {
 	// way in and the post-state comes back in Result.World, so the caller's
 	// World is never mutated.
 	World *World
+	// Access is the EIP-2929 set of addresses and slots this execution has
+	// touched. Every frame shares one, so a slot warmed by an inner call stays
+	// warm in its caller. A nil set means the frame creates one and warms the
+	// sender, the target and the precompiles, which is what a top-level
+	// execution needs.
+	Access *AccessSet
 	// Static forbids state changes, which is what STATICCALL sets for its
 	// callee.
 	Static bool
@@ -98,6 +104,9 @@ type Result struct {
 	Logs     []Log
 	Reverted bool
 	Err      error
+	// Access is the EIP-2929 set this execution used, so a caller can see what
+	// stayed warm and a test can check it.
+	Access *AccessSet
 }
 
 func keyFromWord(v *big.Int) [32]byte {
@@ -126,6 +135,25 @@ func runFrame(cfg Config, world *World, depth int) (res Result) {
 	// DELEGATECALL and its caller share one set of slots the way the EVM does.
 	// A snapshot is what makes a revert local: restoring it undoes this frame's
 	// writes and leaves an outer frame's alone.
+	access := cfg.Access
+	if access == nil {
+		access = NewAccessSet()
+		// EIP-2929: the sender, the call target and every precompile start
+		// warm, so the first access to them is charged the warm price.
+		for number := 1; number <= 10; number++ {
+			var precompile Address
+			precompile[19] = byte(number)
+			access.WarmAddress(precompile)
+		}
+		access.WarmAddress(address)
+		if cfg.Origin != nil {
+			access.WarmAddress(AddressFromWord(cfg.Origin))
+		}
+		if cfg.Caller != nil {
+			access.WarmAddress(AddressFromWord(cfg.Caller))
+		}
+	}
+	res.Access = access
 	store := map[[32]byte]*big.Int{}
 	if world != nil {
 		store = world.account(address).Storage
@@ -603,7 +631,10 @@ func runFrame(cfg Config, world *World, depth int) (res Result) {
 			if cfg.Static && callValue.Sign() != 0 {
 				return fail(errors.New("value transfer in a static call"))
 			}
-			base := uint64(GasCall) + memoryCost(uint64(mem.Size()), argsOffset, argsSize)
+			// EIP-2929 replaced the flat 700 for the call opcodes with the
+			// cold/warm account access price.
+			to := AddressFromWord(toWord)
+			base := accessCost(access, to) + memoryCost(uint64(mem.Size()), argsOffset, argsSize)
 			if callValue.Sign() != 0 {
 				base += GasCallValue
 			}
@@ -611,7 +642,6 @@ func runFrame(cfg Config, world *World, depth int) (res Result) {
 				return fail(ErrOutOfGas)
 			}
 			args := mem.Read(argsOffset, argsSize)
-			to := AddressFromWord(toWord)
 
 			// EIP-150: the callee gets at most all but a 64th of what is left.
 			forwarded := gas - gas/64
@@ -665,6 +695,7 @@ func runFrame(cfg Config, world *World, depth int) (res Result) {
 				Calldata: args,
 				Gas:      forwarded + stipend,
 				Static:   cfg.Static || op == 0xfa,
+				Access:   access,
 				World:    world,
 			}
 			switch op {
@@ -772,7 +803,7 @@ func runFrame(cfg Config, world *World, depth int) (res Result) {
 			if err != nil {
 				return fail(err)
 			}
-			if !charge(GasBalance) {
+			if !charge(accessCost(access, AddressFromWord(addrWord))) {
 				return fail(ErrOutOfGas)
 			}
 			balance := new(big.Int)
@@ -833,6 +864,8 @@ func runFrame(cfg Config, world *World, depth int) (res Result) {
 			} else {
 				newAddress = Create2Address(address, salt, initCode)
 			}
+			// EIP-2929: the address a create touches is warm from here on.
+			access.WarmAddress(newAddress)
 			if existing := world.Account(newAddress); existing != nil && len(existing.Code) > 0 {
 				// A collision is a failure, not an overwrite.
 				returnData = nil
@@ -852,6 +885,7 @@ func runFrame(cfg Config, world *World, depth int) (res Result) {
 				Value:   value,
 				Static:  cfg.Static,
 				Block:   cfg.Block,
+				Access:  access,
 			}, world, depth+1)
 			res.Steps += created.Steps
 			returnData = created.Return
@@ -908,7 +942,7 @@ func runFrame(cfg Config, world *World, depth int) (res Result) {
 			if err != nil {
 				return fail(err)
 			}
-			if !charge(GasExtCode) {
+			if !charge(accessCost(access, AddressFromWord(addrWord))) {
 				return fail(ErrOutOfGas)
 			}
 			size := 0
@@ -930,7 +964,7 @@ func runFrame(cfg Config, world *World, depth int) (res Result) {
 				}
 			}
 			dest, src, n := asOffset(destWord), asOffset(srcWord), asOffset(sizeWord)
-			if !charge(GasExtCode + GasCopyWord*((n+31)/32) + memoryCost(uint64(mem.Size()), dest, n)) {
+			if !charge(accessCost(access, AddressFromWord(addrWord)) + GasCopyWord*((n+31)/32) + memoryCost(uint64(mem.Size()), dest, n)) {
 				return fail(ErrOutOfGas)
 			}
 			var code []byte
@@ -944,7 +978,7 @@ func runFrame(cfg Config, world *World, depth int) (res Result) {
 			if err != nil {
 				return fail(err)
 			}
-			if !charge(GasExtCode) {
+			if !charge(accessCost(access, AddressFromWord(addrWord))) {
 				return fail(ErrOutOfGas)
 			}
 			hash := new(big.Int)
@@ -1066,10 +1100,11 @@ func runFrame(cfg Config, world *World, depth int) (res Result) {
 			if err != nil {
 				return fail(err)
 			}
-			if !charge(GasSload) {
+			slot := keyFromWord(key)
+			if !charge(slotAccessCost(access, address, slot)) {
 				return fail(ErrOutOfGas)
 			}
-			value, ok := store[keyFromWord(key)]
+			value, ok := store[slot]
 			if !ok {
 				value = new(big.Int)
 			}
@@ -1090,6 +1125,11 @@ func runFrame(cfg Config, world *World, depth int) (res Result) {
 				return fail(err2)
 			}
 			slot := keyFromWord(key)
+			// EIP-2929: the first touch of a slot in this execution costs the
+			// cold price on top of the write itself.
+			if access.TouchSlot(address, slot) && !charge(ColdSloadCost) {
+				return fail(ErrOutOfGas)
+			}
 			current, ok := store[slot]
 			cost := uint64(GasSstoreKeep)
 			if !ok || current.Sign() == 0 {
@@ -1310,10 +1350,14 @@ func runFrame(cfg Config, world *World, depth int) (res Result) {
 			if err != nil {
 				return fail(err)
 			}
-			if !charge(GasSstoreKeep) {
+			beneficiary := AddressFromWord(beneficiaryWord)
+			cost := uint64(GasSstoreKeep)
+			if access.TouchAddress(beneficiary) {
+				cost += ColdAccountAccessCost
+			}
+			if !charge(cost) {
 				return fail(ErrOutOfGas)
 			}
-			beneficiary := AddressFromWord(beneficiaryWord)
 			if account := world.Account(address); account != nil {
 				if account.Balance != nil && account.Balance.Sign() > 0 {
 					world.account(beneficiary).Balance.Add(world.account(beneficiary).Balance, account.Balance)
