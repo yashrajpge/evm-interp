@@ -41,6 +41,12 @@ const (
 	WarmStorageReadCost   = 100
 	ColdSloadCost         = 2100
 	ColdAccountAccessCost = 2600
+
+	// GasSstoreClearsSchedule is EIP-3529's refund for clearing a slot, and
+	// GasRefundQuotient is the cap on what a transaction may take back: a fifth
+	// of what it spent.
+	GasSstoreClearsSchedule = 4800
+	GasRefundQuotient       = 5
 )
 
 // memoryGas is the mainnet formula: three gas per word plus a quadratic term
