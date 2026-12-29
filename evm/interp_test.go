@@ -1214,3 +1214,132 @@ func TestCreateRejectsCodeStartingWithEF(t *testing.T) {
 		t.Fatal("code starting with 0xEF was deployed")
 	}
 }
+
+// The EIP-2929 tests below check the schedule against the constants rather than
+// against a recorded number: the point is that the second touch is cheaper than
+// the first by exactly the documented amount.
+
+func TestSloadCostsColdThenWarm(t *testing.T) {
+	p := newProg()
+	p.push1(0)
+	p.op(0x54) // SLOAD: cold, 2100
+	p.op(0x50) // POP
+	p.push1(0)
+	p.op(0x54) // SLOAD: warm, 100
+	p.op(0x00)
+
+	res := Execute(Config{Code: p.assemble(t), Gas: 100000})
+	if res.Err != nil {
+		t.Fatalf("error: %v", res.Err)
+	}
+	want := 2*uint64(GasVeryLow) + ColdSloadCost + WarmStorageReadCost + uint64(GasBase)
+	if used := res.GasUsed; used != want {
+		t.Fatalf("gas used = %d, want %d (cold %d then warm %d)", used, want, ColdSloadCost, WarmStorageReadCost)
+	}
+}
+
+func TestAccountAccessCostsColdThenWarm(t *testing.T) {
+	other := Address{0x42}
+	p := newProg()
+	p.pushAddress(other)
+	p.op(0x31) // BALANCE: cold, 2600
+	p.op(0x50)
+	p.pushAddress(other)
+	p.op(0x31) // BALANCE: warm, 100
+	p.op(0x00)
+
+	res := Execute(Config{Code: p.assemble(t), Gas: 100000})
+	if res.Err != nil {
+		t.Fatalf("error: %v", res.Err)
+	}
+	want := 2*uint64(GasVeryLow) + ColdAccountAccessCost + WarmStorageReadCost + uint64(GasBase)
+	if used := res.GasUsed; used != want {
+		t.Fatalf("gas used = %d, want %d (cold %d then warm %d)", used, want, ColdAccountAccessCost, WarmStorageReadCost)
+	}
+}
+
+func TestCallCostsColdThenWarm(t *testing.T) {
+	other := Address{0x43}
+	p := newProg()
+	for i := 0; i < 2; i++ {
+		p.push1(0) // return size
+		p.push1(0) // return offset
+		p.push1(0) // args size
+		p.push1(0) // args offset
+		p.push1(0) // value
+		p.pushAddress(other)
+		p.push2(0xffff) // gas
+		p.op(0xf1)      // CALL
+		p.op(0x50)      // POP the success flag
+	}
+	p.op(0x00)
+
+	res := Execute(Config{Code: p.assemble(t), Gas: 100000})
+	if res.Err != nil {
+		t.Fatalf("error: %v", res.Err)
+	}
+	pushes := 2 * 7 * uint64(GasVeryLow)
+	want := pushes + ColdAccountAccessCost + WarmStorageReadCost + 2*uint64(GasBase)
+	if used := res.GasUsed; used != want {
+		t.Fatalf("gas used = %d, want %d (cold %d then warm %d)", used, want, ColdAccountAccessCost, WarmStorageReadCost)
+	}
+}
+
+func TestPrecompilesStartWarm(t *testing.T) {
+	// EIP-2929 warms every precompile before the transaction runs, so a call to
+	// one is charged the warm price and not the cold one.
+	p := newProg()
+	p.push1(0)
+	p.push1(0)
+	p.push1(0)
+	p.push1(0)
+	p.push1(0)
+	p.pushAddress(precompileAddress(4)) // identity
+	p.push2(0xffff)
+	p.op(0xf1)
+	p.op(0x00)
+
+	res := Execute(Config{Code: p.assemble(t), Gas: 100000})
+	if res.Err != nil {
+		t.Fatalf("error: %v", res.Err)
+	}
+	// The call itself costs the warm price and the precompile charges its own
+	// 15 gas for an empty input, which the frame pays out of the forwarded gas.
+	want := 7*uint64(GasVeryLow) + WarmStorageReadCost + precompileGas(4, nil)
+	if used := res.GasUsed; used != want {
+		t.Fatalf("gas used = %d, want %d: a precompile should cost the warm price %d", used, want, WarmStorageReadCost)
+	}
+}
+
+func TestAReversingCalleeLeavesItsSlotsWarm(t *testing.T) {
+	// EIP-2929 keeps a slot warm even when the call that touched it reverts:
+	// the set is not rolled back. A DELEGATECALL runs in the caller's address,
+	// so the slot it reads is the caller's slot.
+	caller := Address{0xab}
+	callee := Address{0xce}
+	world := NewWorld()
+	// The callee reads slot 0 and then reverts.
+	world.SetCode(callee, code(t, "60005460006000fd"))
+	world.SetCode(caller, nil)
+
+	p := newProg()
+	p.push1(0)
+	p.push1(0)
+	p.push1(0)
+	p.push1(0)
+	p.pushAddress(callee)
+	p.push2(0xffff)
+	p.op(0xf4) // DELEGATECALL
+	p.op(0x50) // POP
+	p.push1(0)
+	p.op(0x54) // SLOAD of the same slot: should be warm
+	p.op(0x00)
+
+	res := Execute(Config{Code: p.assemble(t), Gas: 200000, World: world, Address: caller.Word()})
+	if res.Err != nil {
+		t.Fatalf("error: %v", res.Err)
+	}
+	if !res.Access.IsWarmSlot(caller, [32]byte{}) {
+		t.Fatal("the slot is not warm after the reverting delegatecall")
+	}
+}
