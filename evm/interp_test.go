@@ -1343,3 +1343,113 @@ func TestAReversingCalleeLeavesItsSlotsWarm(t *testing.T) {
 		t.Fatal("the slot is not warm after the reverting delegatecall")
 	}
 }
+
+// EIP-2200 and EIP-3529: a write is priced against the value the slot held when
+// the transaction started, and clearing a slot earns a refund that is capped at
+// a fifth of the gas the execution spent.
+
+func TestSstoreChargesTheWarmPriceForAnUnchangedValue(t *testing.T) {
+	// Writing the value that is already there is a read, so the second of the
+	// two writes here costs WarmStorageReadCost and not GasSstoreSet again.
+	p := newProg()
+	p.push1(1) // value
+	p.push1(0) // slot
+	p.op(0x55) // SSTORE: cold slot, zero to one: 2100 + 20000
+	p.push1(1)
+	p.push1(0)
+	p.op(0x55) // SSTORE: same value: 100
+	p.op(0x00)
+
+	res := Execute(Config{Code: p.assemble(t), Gas: 100000})
+	if res.Err != nil {
+		t.Fatalf("error: %v", res.Err)
+	}
+	want := 4*uint64(GasVeryLow) + ColdSloadCost + GasSstoreSet + WarmStorageReadCost
+	if res.GasUsed != want {
+		t.Fatalf("gas used = %d, want %d", res.GasUsed, want)
+	}
+}
+
+func TestSstoreRefundsClearingASlot(t *testing.T) {
+	// Set a slot and then clear it in the same execution. The clear is a second
+	// write to a slot the transaction found empty, so it costs the warm price
+	// and refunds what the set cost, less that price.
+	p := newProg()
+	p.push1(1)
+	p.push1(0)
+	p.op(0x55) // set
+	p.push1(0)
+	p.push1(0)
+	p.op(0x55) // clear
+	p.op(0x00)
+
+	res := Execute(Config{Code: p.assemble(t), Gas: 100000})
+	if res.Err != nil {
+		t.Fatalf("error: %v", res.Err)
+	}
+	wantCounter := int64(GasSstoreSet - WarmStorageReadCost)
+	if got := res.Access.RefundNow(); got != wantCounter {
+		t.Fatalf("refund counter = %d, want %d", got, wantCounter)
+	}
+	limit := res.GasUsed / GasRefundQuotient
+	wantRefund := uint64(wantCounter)
+	if wantRefund > limit {
+		wantRefund = limit
+	}
+	if res.GasRefund != wantRefund {
+		t.Fatalf("gas refund = %d, want %d (cap %d)", res.GasRefund, wantRefund, limit)
+	}
+}
+
+func TestSstoreRefundForClearingAnExistingSlot(t *testing.T) {
+	// A slot that already holds a value, cleared: 5000 for the write and the
+	// EIP-3529 refund for the clear.
+	var slot [32]byte
+	account := Address{0xad}
+	world := NewWorld()
+	world.SetStorage(account, slot, big.NewInt(9))
+
+	p := newProg()
+	p.push1(0)
+	p.push1(0)
+	p.op(0x55) // write zero to slot 0, which already holds a value
+	p.op(0x00)
+
+	res := Execute(Config{Code: p.assemble(t), Gas: 100000, World: world, Address: account.Word()})
+	if res.Err != nil {
+		t.Fatalf("error: %v", res.Err)
+	}
+	if got := res.Access.RefundNow(); got != int64(GasSstoreClearsSchedule) {
+		t.Fatalf("refund counter = %d, want %d", got, GasSstoreClearsSchedule)
+	}
+}
+
+func TestARevertTakesTheRefundBack(t *testing.T) {
+	// The callee clears a slot and then reverts, so the refund it earned must
+	// not survive.
+	caller := Address{0xac}
+	callee := Address{0xcf}
+	world := NewWorld()
+	// SSTORE 0 to slot 1, then REVERT.
+	world.SetCode(callee, code(t, "600060015560006000fd"))
+	world.SetStorage(callee, [32]byte{31: 1}, big.NewInt(5))
+
+	p := newProg()
+	p.push1(0)
+	p.push1(0)
+	p.push1(0)
+	p.push1(0)
+	p.push1(0)
+	p.pushAddress(callee)
+	p.push2(0xffff)
+	p.op(0xf1) // CALL
+	p.op(0x00)
+
+	res := Execute(Config{Code: p.assemble(t), Gas: 200000, World: world, Address: caller.Word()})
+	if res.Err != nil {
+		t.Fatalf("error: %v", res.Err)
+	}
+	if got := res.Access.RefundNow(); got != 0 {
+		t.Fatalf("refund counter = %d after a reverted clear, want 0", got)
+	}
+}
