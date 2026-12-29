@@ -28,29 +28,37 @@ both are implemented rather than approximated.
 
 | Cost | Here | Mainnet |
 | --- | --- | --- |
-| `SSTORE` | 20000 for zero to non-zero, 5000 otherwise | priced by original value, with refunds (EIP-2200) |
-| `SLOAD` | 100 flat | 100 warm, 2100 cold (EIP-2929) |
-| call base | 700 flat | 700 plus 2600 cold account access |
+| `SSTORE` | 20000 for zero to non-zero, 5000 otherwise, plus 2100 when the slot is cold | priced by original value, with refunds (EIP-2200, EIP-3529) |
+| `SLOAD` | 100 warm, 2100 cold (EIP-2929) | the same |
+| call base | 100 warm, 2600 cold, plus 9000 on a value transfer | the same |
 | value transfer | 9000 flat | 9000, and no stipend accounting for the callee's balance |
-| account access (`BALANCE`, `EXTCODE*`) | 100 flat | 100 warm, 2600 cold |
+| account access (`BALANCE`, `EXTCODE*`) | 100 warm, 2600 cold | the same |
 | `CREATE2` hash | 6 a word | 6 a word, which is right; the address derivation is exact |
 | modexp precompile | 200 + 3 a word | EIP-2565 per-operation pricing |
 | refunds | none | a refund counter, capped at a fifth of the gas used |
 
+Warm and cold are tracked the way EIP-2929 specifies: the set lives for the
+whole execution, every frame shares it, the sender, the call target and the ten
+precompiles start warm, and a revert does not put anything back. So a program
+that reads one slot a thousand times is charged 2100 once and 100 for each read
+after that, which is what mainnet charges for the reads.
+
 The consequence is measurable rather than theoretical: a program that writes
-storage once and reads it a thousand times is charged about 20000 + 100000 here,
-where mainnet would charge about 20000 + 100 × 100 + 2100 × 900 once the slot
-goes cold. Gas figures from this interpreter are useful for comparing two
-programs against each other, not for predicting a mainnet bill.
+storage once and reads it a thousand times is charged about 20000 + 2100 + 99900
+here, where mainnet charges the same for the reads and less overall because it
+refunds the write when the slot is cleared. Gas figures from this interpreter
+are useful for comparing two programs against each other, not for predicting a
+mainnet bill.
 
 ## Why it is not fixed
 
-Accurate storage pricing needs three things this interpreter does not have: the
-original value of a slot at the start of the transaction (so a refund can be
-computed), a warm/cold access set that spans the whole transaction rather than
-one frame, and a refund counter that is settled at the end of the transaction.
-Each is a real piece of work, and doing one without the others produces numbers
-that look more accurate than they are. The honest state is the table above.
+The warm/cold set is the piece that was missing and is now in place
+(`evm/access.go`). What is still missing for storage pricing is the pair that
+EIP-2200 needs together: the original value of each slot at the start of the
+transaction, and a refund counter settled at the end of it. Pricing a write
+against its original value without a refund counter gives numbers that look more
+accurate than they are, so the flat write cost stays until both can land
+together. The honest state is the table above.
 
 ## What the tests pin
 
