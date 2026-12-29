@@ -34,6 +34,13 @@ const (
 	GasSload      = 100
 	GasSstoreSet  = 20000
 	GasSstoreKeep = 5000
+
+	// EIP-2929 (Berlin) replaced the flat prices for storage and account reads
+	// with a cold/warm pair: the first touch in an execution costs the cold
+	// price, every later touch the warm one.
+	WarmStorageReadCost   = 100
+	ColdSloadCost         = 2100
+	ColdAccountAccessCost = 2600
 )
 
 // memoryGas is the mainnet formula: three gas per word plus a quadratic term
