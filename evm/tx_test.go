@@ -106,3 +106,50 @@ func TestDecodeRejectsMalformedTransactions(t *testing.T) {
 		}
 	}
 }
+
+// TestTypedAccessListTransactionRoundTrip covers EIP-2930, which no recent
+// mainnet block still contains. The transaction is built here rather than taken
+// from the chain, so this checks the encoding and the access list decoding, not
+// a signature: the two mainnet tests above are what anchor recovery.
+func TestTypedAccessListTransactionRoundTrip(t *testing.T) {
+	to := Address{0x99}
+	var slot [32]byte
+	slot[31] = 3
+	tx := &Transaction{
+		Type:     1,
+		ChainID:  big.NewInt(1),
+		Nonce:    7,
+		GasPrice: big.NewInt(20_000_000_000),
+		Gas:      21000,
+		To:       &to,
+		Value:    big.NewInt(1_000_000),
+		Data:     nil,
+		AccessList: []AccessTuple{{
+			Address:     Address{0x77},
+			StorageKeys: [][32]byte{slot},
+		}},
+		YParity: 1,
+		R:       big.NewInt(0x1234),
+		S:       big.NewInt(0x5678),
+	}
+	raw := tx.Encode()
+	if raw[0] != 0x01 {
+		t.Fatalf("type byte is %#x, want 0x01", raw[0])
+	}
+	decoded, err := DecodeTransaction(raw)
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(decoded.AccessList) != 1 || decoded.AccessList[0].Address != (Address{0x77}) {
+		t.Fatalf("access list decoded as %+v", decoded.AccessList)
+	}
+	if len(decoded.AccessList[0].StorageKeys) != 1 || decoded.AccessList[0].StorageKeys[0] != slot {
+		t.Fatalf("storage keys decoded as %v", decoded.AccessList[0].StorageKeys)
+	}
+	if !bytes.Equal(decoded.Encode(), raw) {
+		t.Fatal("re-encoding the transaction did not reproduce the bytes")
+	}
+	if decoded.GasPrice.Cmp(tx.GasPrice) != 0 {
+		t.Fatalf("gas price = %s, want %s", decoded.GasPrice, tx.GasPrice)
+	}
+}
