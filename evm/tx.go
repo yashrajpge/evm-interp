@@ -247,3 +247,150 @@ func ChainIDFromV(v *big.Int) *big.Int {
 	}
 	return new(big.Int).SetUint64((v.Uint64() - 35) / 2)
 }
+
+// SigningHash is the hash the sender signed: keccak256 over the transaction's
+// fields with the signature removed, and with the type byte in front when the
+// transaction is typed.
+func (t *Transaction) SigningHash() []byte {
+	switch t.Type {
+	case 1:
+		payload := RLPList(
+			RLPUint(t.ChainID),
+			RLPUint64(t.Nonce),
+			RLPUint(t.GasPrice),
+			RLPUint64(t.Gas),
+			rlpTo(t.To),
+			RLPUint(t.Value),
+			RLPString(t.Data),
+			rlpAccessList(t.AccessList),
+		).Encode()
+		return Keccak256(append([]byte{0x01}, payload...))
+	case 2:
+		payload := RLPList(
+			RLPUint(t.ChainID),
+			RLPUint64(t.Nonce),
+			RLPUint(t.MaxPriorityFeePerGas),
+			RLPUint(t.MaxFeePerGas),
+			RLPUint64(t.Gas),
+			rlpTo(t.To),
+			RLPUint(t.Value),
+			RLPString(t.Data),
+			rlpAccessList(t.AccessList),
+		).Encode()
+		return Keccak256(append([]byte{0x02}, payload...))
+	}
+	fields := []rlpItem{
+		RLPUint64(t.Nonce),
+		RLPUint(t.GasPrice),
+		RLPUint64(t.Gas),
+		rlpTo(t.To),
+		RLPUint(t.Value),
+		RLPString(t.Data),
+	}
+	// EIP-155 put the chain id into the signed payload, which is what stops a
+	// transaction signed for one chain from being replayed on another.
+	if t.ChainID != nil {
+		fields = append(fields, RLPUint(t.ChainID), RLPUint64(0), RLPUint64(0))
+	}
+	return Keccak256(RLPList(fields...).Encode())
+}
+
+// Sender recovers the address that signed the transaction.
+func (t *Transaction) Sender() (Address, error) {
+	recoveryID, err := t.recoveryID()
+	if err != nil {
+		return Address{}, err
+	}
+	address := recoverAddress(t.SigningHash(), recoveryID, t.R, t.S)
+	if address == nil {
+		return Address{}, ErrTransactionMalformed
+	}
+	return *address, nil
+}
+
+// recoveryID is the parity the signature needs: the legacy V encodes both the
+// parity and, since EIP-155, the chain id.
+func (t *Transaction) recoveryID() (int, error) {
+	if t.R == nil || t.S == nil {
+		return 0, ErrTransactionMalformed
+	}
+	if t.Type != 0 {
+		if t.YParity > 1 {
+			return 0, ErrTransactionMalformed
+		}
+		return int(t.YParity), nil
+	}
+	if t.V == nil || !t.V.IsUint64() {
+		return 0, ErrTransactionMalformed
+	}
+	v := t.V.Uint64()
+	switch {
+	case v == 27 || v == 28:
+		return int(v - 27), nil
+	case v >= 35:
+		return int((v - 35) % 2), nil
+	}
+	return 0, ErrTransactionMalformed
+}
+
+// rlpTo encodes a recipient, using the empty string for a contract creation.
+func rlpTo(to *Address) rlpItem {
+	if to == nil {
+		return RLPString(nil)
+	}
+	return RLPString(to[:])
+}
+
+// rlpAccessList encodes an access list.
+func rlpAccessList(list []AccessTuple) rlpItem {
+	entries := make([]rlpItem, 0, len(list))
+	for _, tuple := range list {
+		keys := make([]rlpItem, 0, len(tuple.StorageKeys))
+		for _, slot := range tuple.StorageKeys {
+			keys = append(keys, RLPString(slot[:]))
+		}
+		entries = append(entries, RLPList(RLPString(tuple.Address[:]), RLPList(keys...)))
+	}
+	return RLPList(entries...)
+}
+
+// Encode writes the transaction back out, signature included. Decoding a raw
+// transaction and encoding it again must produce the same bytes; that round trip
+// is what proves the decoder read every field correctly.
+func (t *Transaction) Encode() []byte {
+	if t.Type == 0 {
+		return RLPList(
+			RLPUint64(t.Nonce),
+			RLPUint(t.GasPrice),
+			RLPUint64(t.Gas),
+			rlpTo(t.To),
+			RLPUint(t.Value),
+			RLPString(t.Data),
+			RLPUint(t.V),
+			RLPUint(t.R),
+			RLPUint(t.S),
+		).Encode()
+	}
+	fields := []rlpItem{RLPUint(t.ChainID), RLPUint64(t.Nonce)}
+	if t.Type == 2 {
+		fields = append(fields, RLPUint(t.MaxPriorityFeePerGas), RLPUint(t.MaxFeePerGas))
+	} else {
+		fields = append(fields, RLPUint(t.GasPrice))
+	}
+	fields = append(fields,
+		RLPUint64(t.Gas),
+		rlpTo(t.To),
+		RLPUint(t.Value),
+		RLPString(t.Data),
+		rlpAccessList(t.AccessList),
+		RLPUint64(t.YParity),
+		RLPUint(t.R),
+		RLPUint(t.S),
+	)
+	return append([]byte{t.Type}, RLPList(fields...).Encode()...)
+}
+
+// Hash is the transaction's identity: keccak256 of its signed encoding.
+func (t *Transaction) Hash() []byte {
+	return Keccak256(t.Encode())
+}
