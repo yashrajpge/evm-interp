@@ -121,7 +121,13 @@ func keyFromWord(v *big.Int) [32]byte {
 // Execute runs one message call at depth zero and never panics on bad input:
 // every fault comes back as an error in the Result.
 func Execute(cfg Config) Result {
-	world := cfg.World.Clone()
+	// A call with no World runs against Config.Storage alone, so the world stays
+	// nil: cloning it would produce an empty one and silently ignore the
+	// storage the caller supplied.
+	var world *World
+	if cfg.World != nil {
+		world = cfg.World.Clone()
+	}
 	res := runFrame(cfg, world, 0)
 	res.World = world
 	// EIP-3529: a transaction may take back at most a fifth of what it spent,
