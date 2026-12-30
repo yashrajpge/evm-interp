@@ -1453,3 +1453,26 @@ func TestARevertTakesTheRefundBack(t *testing.T) {
 		t.Fatalf("refund counter = %d after a reverted clear, want 0", got)
 	}
 }
+
+func TestStorageFromConfigIsUsed(t *testing.T) {
+	// Config.Storage is the storage a call starts with when there is no World.
+	// It used to be ignored, because Execute cloned a nil World into an empty
+	// one and read storage from there.
+	var slot [32]byte
+	p := newProg()
+	p.push1(0)
+	p.op(0x54) // SLOAD slot 0
+	p.op(0x00)
+
+	res := Execute(Config{
+		Code:    p.assemble(t),
+		Gas:     100000,
+		Storage: map[[32]byte]*big.Int{slot: big.NewInt(7)},
+	})
+	if res.Err != nil {
+		t.Fatalf("error: %v", res.Err)
+	}
+	if got := res.Storage[slot]; got == nil || got.Int64() != 7 {
+		t.Fatalf("slot 0 is %v, want 7: Config.Storage was ignored", got)
+	}
+}
