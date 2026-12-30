@@ -1476,3 +1476,36 @@ func TestStorageFromConfigIsUsed(t *testing.T) {
 		t.Fatalf("slot 0 is %v, want 7: Config.Storage was ignored", got)
 	}
 }
+
+func TestAccessListStartsWarm(t *testing.T) {
+	// EIP-2930: an address and a slot in the transaction's access list cost the
+	// warm price on the first access.
+	other := Address{0x44}
+	var slot [32]byte
+	p := newProg()
+	p.pushAddress(other)
+	p.op(0x31) // BALANCE: warm because of the access list
+	p.op(0x50)
+	p.push1(0)
+	p.op(0x54) // SLOAD: warm for the same reason
+	p.op(0x00)
+
+	res := Execute(Config{
+		Code:  p.assemble(t),
+		Gas:   100000,
+		World: NewWorld(),
+		// The slot belongs to the executing account, which is the zero address
+		// here because the config names none; BALANCE reads another account.
+		AccessList: []AccessTuple{
+			{Address: Address{}, StorageKeys: [][32]byte{slot}},
+			{Address: other},
+		},
+	})
+	if res.Err != nil {
+		t.Fatalf("error: %v", res.Err)
+	}
+	want := 2*uint64(GasVeryLow) + 2*WarmStorageReadCost + uint64(GasBase)
+	if res.GasUsed != want {
+		t.Fatalf("gas used = %d, want %d: the access list should have warmed both", res.GasUsed, want)
+	}
+}
