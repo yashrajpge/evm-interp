@@ -99,6 +99,16 @@ already known to differ in two places:
   which span the whole execution. What they do not include is anything outside
   the opcode schedule: the transaction base fee, calldata and access-list costs.
 
+## Transactions
+
+`evm/tx.go` decodes raw transactions (legacy, EIP-2930 and EIP-1559), recomputes
+the signing hash and recovers the sender with the same curve code the ecrecover
+precompile uses. Two real mainnet transactions are the test anchor: each one
+round-trips to the exact bytes it came from, hashes to its published hash, and
+recovers to the sender the network reports. `go run ./cmd/txinfo <raw hex>` prints
+the same fields. `docs/transactions.md` has the details, including what is not
+handled: blob transactions, the EIP-2 low-s rule, and intrinsic gas.
+
 ## Keccak, and why it is here rather than imported
 
 The standard library has SHA3-256 and not Keccak-256, and the two are different
@@ -206,11 +216,13 @@ evm/gas.go        the schedule, with the memory formula written out
 evm/access.go     the warm/cold set, the original slot values and the refund counter
 evm/keccak.go     Keccak-256 (not SHA3-256: the padding differs)
 evm/world.go      accounts: code, storage, balance, nonce
-evm/rlp.go        the two-item RLP a CREATE address needs
+evm/rlp.go        RLP encode and decode, canonical form enforced
+evm/tx.go         transaction decoding, signing hash and sender recovery
 evm/precompile.go ecrecover, SHA-256, RIPEMD-160, identity and modexp
 evm/ripemd160.go  RIPEMD-160, written out rather than imported
 evm/secp256k1.go  the curve arithmetic ecrecover needs, and recovery itself
 cmd/evmrun/       a command that runs bytecode and prints the result
+cmd/txinfo/       a command that decodes a raw transaction and names its sender
 evm/interp.go     the interpreter loop and every opcode
 evm/interp_test.go   unit tests, including a hand-assembled loop
 evm/vectors_test.go  the ethereum/tests-shaped vector runner
