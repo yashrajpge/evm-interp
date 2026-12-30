@@ -61,6 +61,10 @@ type Config struct {
 	// sender, the target and the precompiles, which is what a top-level
 	// execution needs.
 	Access *AccessSet
+	// AccessList is the EIP-2930 list a transaction can carry: addresses and
+	// storage slots the transaction says it will touch, warmed before it runs.
+	// It only means something when Access is nil, which is the top-level case.
+	AccessList []AccessTuple
 	// Static forbids state changes, which is what STATICCALL sets for its
 	// callee.
 	Static bool
@@ -167,6 +171,14 @@ func runFrame(cfg Config, world *World, depth int) (res Result) {
 			access.WarmAddress(precompile)
 		}
 		access.WarmAddress(address)
+		// EIP-2930: the access list a transaction carries is warm before the
+		// first opcode runs, which is what makes it worth paying for.
+		for _, tuple := range cfg.AccessList {
+			access.WarmAddress(tuple.Address)
+			for _, slot := range tuple.StorageKeys {
+				access.TouchSlot(tuple.Address, slot)
+			}
+		}
 		if cfg.Origin != nil {
 			access.WarmAddress(AddressFromWord(cfg.Origin))
 		}
