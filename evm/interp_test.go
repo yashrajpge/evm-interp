@@ -692,6 +692,16 @@ func TestBlockHashAnswersFromTheSuppliedChain(t *testing.T) {
 		t.Fatalf("BLOCKHASH of the current block should be zero, got %v", value(t, current))
 	}
 
+	// Exactly 256 blocks back is still in range: the window is inclusive of the
+	// 256th block before the current one.
+	var edge [32]byte
+	edge[0] = 0x01
+	atEdge := Block{Number: 1256, Hashes: map[uint64][32]byte{1000: edge}}
+	edgeRes := Execute(Config{Code: code(t, "6103e840"+returnTop), Gas: 100000, Block: atEdge}) // PUSH2 1000
+	if edgeRes.Err != nil || value(t, edgeRes).Cmp(new(big.Int).SetBytes(edge[:])) != 0 {
+		t.Fatalf("BLOCKHASH 256 blocks back = %v, want the hash", value(t, edgeRes))
+	}
+
 	// A block more than 256 back is out of range, even if the caller has it.
 	old := Block{Number: 2000, Hashes: map[uint64][32]byte{999: hash}}
 	far := Execute(Config{Code: code(t, "6103e740"+returnTop), Gas: 100000, Block: old})
