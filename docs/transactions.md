@@ -47,6 +47,10 @@ that is self-consistently wrong:
 - `0x4d9c513d...c7f9`, block `0x196894b`: type 2. Same three checks, plus the
   signing hash is the value the ecrecover tests already use, which ties the
   decoder to the precompile.
+- `0xfbe52755...270e`: a contract creation. Decoding it, recovering the sender
+  and deriving the address with `CreateAddress(sender, nonce)` reproduces the
+  contract the network recorded, `0xd5bff81c...bb40`, which checks the decoder,
+  the RLP encoder and the address derivation against one outside result.
 
 `cmd/txinfo` prints the same fields for any raw transaction, so the check can be
 repeated by hand:
@@ -58,11 +62,16 @@ go run ./cmd/txinfo 0x02f90193...
 ## What it does not do
 
 - No blob transactions (EIP-4844, type `0x03`) and no type `0x04`.
-- The low-s rule from EIP-2 is not enforced, and neither is the `v` range check
-  beyond what recovery needs. A transaction with a high `s` recovers to the same
-  sender here; mainnet would reject it.
+- The low-s rule from EIP-2 is enforced: a malleated signature is refused with
+  `ErrSignatureMalleable` rather than recovering to a sender mainnet would not
+  accept. `Validate` also refuses a gas limit below the intrinsic cost and a type
+  this package does not decode.
 - No signature validity beyond recovery: the decoder does not check the sender's
   balance or nonce, because it has no state to check them against.
+- Intrinsic gas is computed (`Transaction.IntrinsicGas`: 21000 base, 16 or 4 a
+  calldata byte, 2400 an access-list address and 1900 a key, plus 32000 and the
+  init-code words for a creation) but the interpreter does not charge it: a call
+  here starts with whatever gas the caller gives it.
 - The access list is warmed but its intrinsic gas cost is not charged: this
   interpreter has no transaction-level gas accounting at all, so there is nothing
   to charge it in.
