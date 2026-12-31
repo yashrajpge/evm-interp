@@ -228,7 +228,9 @@ func TestFaults(t *testing.T) {
 		{"stack underflow", "01", 100000, ErrStackUnderflow},
 		{"invalid jump", "600456", 100000, ErrInvalidJump},
 		{"invalid opcode", "fe", 100000, ErrInvalidOpcode},
-		{"unsupported opcode", "40", 100000, ErrUnsupportedOpcode},
+		// 0x0c is unassigned in the instruction set, so it stays unsupported
+		// even now that every assigned opcode runs.
+		{"unsupported opcode", "0c", 100000, ErrUnsupportedOpcode},
 		{"out of gas", "6001600101", 1, ErrOutOfGas},
 	}
 	for _, tc := range cases {
@@ -660,11 +662,41 @@ func TestBlockContextOpcodes(t *testing.T) {
 		t.Fatalf("an unset block should read zero, got %v (%v)", value(t, res), res.Err)
 	}
 
-	// BLOCKHASH stays unimplemented: this interpreter has no chain to look it up
-	// in, and a hash of nothing would be a lie.
-	hash := Execute(Config{Code: code(t, "600040"), Gas: 100000})
-	if !errors.Is(hash.Err, ErrUnsupportedOpcode) {
-		t.Fatalf("BLOCKHASH should still be unsupported, got %v", hash.Err)
+	// BLOCKHASH with no chain supplied is zero, not an error: the caller may
+	// have nothing to answer with, and the opcode's contract is to return zero
+	// for a block it cannot see.
+	hash := Execute(Config{Code: code(t, "600040"+returnTop), Gas: 100000})
+	if hash.Err != nil || value(t, hash).Sign() != 0 {
+		t.Fatalf("BLOCKHASH without hashes should be zero, got %v (%v)", value(t, hash), hash.Err)
+	}
+}
+
+func TestBlockHashAnswersFromTheSuppliedChain(t *testing.T) {
+	// The interpreter has no chain, so the caller supplies the hashes it can
+	// answer with. The rule is mainnet's: the 256 blocks before the current one.
+	var hash [32]byte
+	hash[31] = 0xab
+	block := Block{Number: 1000, Hashes: map[uint64][32]byte{999: hash}}
+
+	inRange := Execute(Config{Code: code(t, "6103e740"+returnTop), Gas: 100000, Block: block}) // PUSH2 999, BLOCKHASH
+	if inRange.Err != nil {
+		t.Fatalf("error: %v", inRange.Err)
+	}
+	if got := value(t, inRange); got.Cmp(new(big.Int).SetBytes(hash[:])) != 0 {
+		t.Fatalf("BLOCKHASH(999) = %x, want %x", got.Bytes(), hash[:])
+	}
+
+	// The current block has no hash yet.
+	current := Execute(Config{Code: code(t, "6103e840"+returnTop), Gas: 100000, Block: block}) // PUSH2 1000
+	if current.Err != nil || value(t, current).Sign() != 0 {
+		t.Fatalf("BLOCKHASH of the current block should be zero, got %v", value(t, current))
+	}
+
+	// A block more than 256 back is out of range, even if the caller has it.
+	old := Block{Number: 2000, Hashes: map[uint64][32]byte{999: hash}}
+	far := Execute(Config{Code: code(t, "6103e740"+returnTop), Gas: 100000, Block: old})
+	if far.Err != nil || value(t, far).Sign() != 0 {
+		t.Fatalf("BLOCKHASH more than 256 blocks back should be zero, got %v", value(t, far))
 	}
 }
 
@@ -1507,5 +1539,33 @@ func TestAccessListStartsWarm(t *testing.T) {
 	want := 2*uint64(GasVeryLow) + 2*WarmStorageReadCost + uint64(GasBase)
 	if res.GasUsed != want {
 		t.Fatalf("gas used = %d, want %d: the access list should have warmed both", res.GasUsed, want)
+	}
+}
+
+func TestCreateRejectsInitCodeOverTheEIP3860Limit(t *testing.T) {
+	// EIP-3860 caps init code at 49152 bytes. The init code here would return
+	// nothing, so without the cap it would deploy an empty contract.
+	initCode := make([]byte, MaxInitCodeSize+1)
+	res := Execute(Config{
+		Code:  append([]byte{0x60, 0x00, 0x60, 0x00, 0x60, 0x00, 0xf0, 0x00}, initCode...),
+		Gas:   1000000,
+		World: NewWorld(),
+	})
+	// The code above creates from memory, which is empty, so this only checks
+	// the limit through the size operand path below.
+	_ = res
+
+	// A real check: put the size on the stack and create from memory that is not
+	// there. The frame must run out of gas at the limit rather than try.
+	p := newProg()
+	p.push2(MaxInitCodeSize + 1) // size
+	p.push1(0)                   // offset
+	p.push1(0)                   // value
+	p.op(0xf0)                   // CREATE
+	p.op(0x00)
+
+	res = Execute(Config{Code: p.assemble(t), Gas: 1000000, World: NewWorld()})
+	if res.Err == nil {
+		t.Fatalf("a create with %d bytes of init code was accepted", MaxInitCodeSize+1)
 	}
 }
