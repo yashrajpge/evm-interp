@@ -11,8 +11,8 @@ instead of continuing on a wrong answer.
 | `0x01`-`0x0b` | `ADD MUL SUB DIV SDIV MOD SMOD ADDMOD MULMOD EXP SIGNEXTEND` | all implemented |
 | `0x10`-`0x1d` | comparisons and bitwise | all implemented: `LT GT SLT SGT EQ ISZERO AND OR XOR NOT BYTE SHL SHR SAR` |
 | `0x20` | `SHA3` | implemented (own Keccak-256) |
-| `0x30`-`0x3f` | environment and code | `ADDRESS BALANCE ORIGIN CALLER CALLVALUE CALLDATALOAD CALLDATASIZE CALLDATACOPY CODESIZE CODECOPY GASPRICE EXTCODESIZE EXTCODECOPY EXTCODEHASH RETURNDATASIZE RETURNDATACOPY` implemented; `BLOCKHASH` not |
-| `0x40`-`0x48` | block context | `COINBASE TIMESTAMP NUMBER DIFFICULTY GASLIMIT CHAINID BASEFEE` implemented |
+| `0x30`-`0x3f` | environment and code | `ADDRESS BALANCE ORIGIN CALLER CALLVALUE CALLDATALOAD CALLDATASIZE CALLDATACOPY CODESIZE CODECOPY GASPRICE EXTCODESIZE EXTCODECOPY EXTCODEHASH RETURNDATASIZE RETURNDATACOPY` implemented |
+| `0x40`-`0x48` | block context | `BLOCKHASH COINBASE TIMESTAMP NUMBER DIFFICULTY GASLIMIT CHAINID BASEFEE` implemented |
 | `0x50`-`0x5b` | stack, memory, storage, flow | `POP MLOAD MSTORE MSTORE8 SLOAD SSTORE JUMP JUMPI PC MSIZE GAS JUMPDEST` implemented |
 | `0x5f`-`0x7f` | pushes | `PUSH0 PUSH1..PUSH32` implemented |
 | `0x80`-`0x9f` | stack shuffles | `DUP1..DUP16 SWAP1..SWAP16` implemented |
@@ -23,8 +23,10 @@ instead of continuing on a wrong answer.
 
 ## What is missing, and what it would take
 
-- `BLOCKHASH`: needs a chain this interpreter does not model. A hash of a block
-  we do not have would be worse than an unsupported opcode.
+- Nothing in the assigned set is missing. `BLOCKHASH` answers from `Block.Hashes`,
+  the chain the caller supplies: a number in the last 256 blocks comes back as the
+  hash given, and anything else as zero, which is what mainnet does with a number
+  it cannot answer for. With no chain supplied it is zero rather than invented.
 - `SELFDESTRUCT` moves the balance and deletes the account, which is the
   pre-EIP-6780 behaviour: a contract that is destroyed and recreated in the same
   transaction keeps its address and storage on mainnet since that EIP, and this
