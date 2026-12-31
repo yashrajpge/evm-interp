@@ -46,6 +46,7 @@ func main() {
 	if tx.ChainID != nil {
 		fmt.Printf("chain   %s\n", tx.ChainID)
 	}
+	fmt.Printf("gas     %d limit, %d intrinsic\n", tx.Gas, tx.IntrinsicGas())
 	sender, err := tx.Sender()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "sender: %v\n", err)
