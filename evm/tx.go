@@ -21,6 +21,12 @@ import (
 // package understands.
 var ErrTransactionMalformed = errors.New("malformed transaction")
 
+// ErrSignatureMalleable is returned for a signature with a high s value. EIP-2
+// made those invalid on mainnet: for every signature there is a second one with
+// the same meaning and a different hash, and accepting both would let a third
+// party change a transaction's hash without changing what it does.
+var ErrSignatureMalleable = errors.New("signature has a high s value")
+
 // AccessTuple is one entry of an EIP-2930 access list: an address and the
 // storage keys the transaction expects to touch.
 type AccessTuple struct {
@@ -248,6 +254,40 @@ func ChainIDFromV(v *big.Int) *big.Int {
 	return new(big.Int).SetUint64((v.Uint64() - 35) / 2)
 }
 
+// IntrinsicGas is what a transaction costs before its first opcode runs: the
+// base fee for existing at all, the calldata, the access list and, for a
+// creation, the deposit for the account it makes and the EIP-3860 charge on its
+// init code. A node rejects a transaction whose gas limit does not cover this,
+// which is why it is worth computing rather than guessing.
+func (t *Transaction) IntrinsicGas() uint64 {
+	const (
+		base            = 21000
+		creation        = 32000
+		calldataZero    = 4
+		calldataNonZero = 16
+		accessAddress   = 2400
+		accessKey       = 1900
+		initCodeWord    = 2
+	)
+	gas := uint64(base)
+	if t.To == nil {
+		gas += creation
+		gas += initCodeWord * uint64((len(t.Data)+31)/32)
+	}
+	for _, b := range t.Data {
+		if b == 0 {
+			gas += calldataZero
+		} else {
+			gas += calldataNonZero
+		}
+	}
+	for _, tuple := range t.AccessList {
+		gas += accessAddress
+		gas += accessKey * uint64(len(tuple.StorageKeys))
+	}
+	return gas
+}
+
 // SigningHash is the hash the sender signed: keccak256 over the transaction's
 // fields with the signature removed, and with the type byte in front when the
 // transaction is typed.
@@ -313,6 +353,10 @@ func (t *Transaction) Sender() (Address, error) {
 func (t *Transaction) recoveryID() (int, error) {
 	if t.R == nil || t.S == nil {
 		return 0, ErrTransactionMalformed
+	}
+	// EIP-2: s must be in the lower half of the curve order.
+	if t.S.Cmp(curveHalfN) > 0 {
+		return 0, ErrSignatureMalleable
 	}
 	if t.Type != 0 {
 		if t.YParity > 1 {
@@ -393,4 +437,28 @@ func (t *Transaction) Encode() []byte {
 // Hash is the transaction's identity: keccak256 of its signed encoding.
 func (t *Transaction) Hash() []byte {
 	return Keccak256(t.Encode())
+}
+
+// ErrGasLimitTooLow is returned for a transaction whose gas limit does not cover
+// its intrinsic cost: no node would include it, because it cannot even pay for
+// its own calldata.
+var ErrGasLimitTooLow = errors.New("gas limit below the intrinsic cost")
+
+// Validate checks the rules that do not need state: the signature is not
+// malleable, the type is one this package understands, and the gas limit covers
+// the intrinsic cost. Balance and nonce are not checked because there is no
+// state here to check them against.
+func (t *Transaction) Validate() error {
+	switch t.Type {
+	case 0, 1, 2:
+	default:
+		return ErrTransactionMalformed
+	}
+	if _, err := t.recoveryID(); err != nil {
+		return err
+	}
+	if t.IntrinsicGas() > t.Gas {
+		return ErrGasLimitTooLow
+	}
+	return nil
 }
