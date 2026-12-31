@@ -305,3 +305,42 @@ func TestCreationTransactionAddressMatchesTheChain(t *testing.T) {
 		t.Fatalf("created address = %s, want the contract the network recorded", created.Hex())
 	}
 }
+
+func TestEffectiveGasPrice(t *testing.T) {
+	// The two real transactions give the two shapes: a legacy one pays its gas
+	// price whatever the base fee, a type 2 one pays the base fee plus its tip
+	// capped by its fee cap.
+	legacyRaw, _ := hex.DecodeString(legacyTransactionHex)
+	legacy, err := DecodeTransaction(legacyRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := legacy.EffectiveGasPrice(big.NewInt(1_000_000_000)); got.Cmp(legacy.GasPrice) != 0 {
+		t.Fatalf("legacy price = %s, want its gas price %s", got, legacy.GasPrice)
+	}
+
+	typedRaw, _ := hex.DecodeString(typedTransactionHex)
+	typed, err := DecodeTransaction(typedRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A base fee low enough that the fee cap binds.
+	lowBase := new(big.Int).Sub(typed.MaxFeePerGas, typed.MaxPriorityFeePerGas)
+	if got := typed.EffectiveGasPrice(lowBase); got.Cmp(typed.MaxFeePerGas) != 0 {
+		t.Fatalf("price at a low base fee = %s, want the fee cap %s", got, typed.MaxFeePerGas)
+	}
+	// A base fee that leaves the tip intact.
+	zeroBase := big.NewInt(0)
+	if got := typed.EffectiveGasPrice(zeroBase); got.Cmp(typed.MaxPriorityFeePerGas) != 0 {
+		t.Fatalf("price at base fee 0 = %s, want the tip %s", got, typed.MaxPriorityFeePerGas)
+	}
+	// A base fee above the fee cap makes the transaction unincludable.
+	tooHigh := new(big.Int).Add(typed.MaxFeePerGas, big.NewInt(1))
+	if got := typed.EffectiveGasPrice(tooHigh); got != nil {
+		t.Fatalf("price above the fee cap = %s, want nil", got)
+	}
+	// The real transaction was included, so its cap must cover its tip.
+	if typed.MaxFeePerGas.Cmp(typed.MaxPriorityFeePerGas) < 0 {
+		t.Fatal("the fee cap is below the tip in a transaction that was mined")
+	}
+}
