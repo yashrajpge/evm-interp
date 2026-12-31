@@ -24,16 +24,18 @@ const (
 	GasCreateWord  = 2
 	GasCodeDeposit = 200
 
-	// MaxCodeSize is EIP-170's limit on a contract's runtime code, in bytes.
-	MaxCodeSize   = 24576
-	GasLog        = 375
-	GasLogTopic   = 375
-	GasLogByte    = 8
-	GasKeccak     = 30
-	GasKeccakWord = 6
-	GasSload      = 100
-	GasSstoreSet  = 20000
-	GasSstoreKeep = 5000
+	// MaxCodeSize is EIP-170's limit on a contract's runtime code, in bytes, and
+	// MaxInitCodeSize is EIP-3860's limit on the init code that produces it.
+	MaxCodeSize     = 24576
+	MaxInitCodeSize = 49152
+	GasLog          = 375
+	GasLogTopic     = 375
+	GasLogByte      = 8
+	GasKeccak       = 30
+	GasKeccakWord   = 6
+	GasSload        = 100
+	GasSstoreSet    = 20000
+	GasSstoreKeep   = 5000
 
 	// EIP-2929 (Berlin) replaced the flat prices for storage and account reads
 	// with a cold/warm pair: the first touch in an execution costs the cold
