@@ -34,6 +34,8 @@ both are implemented rather than approximated.
 | value transfer | 9000 flat | 9000, and no stipend accounting for the callee's balance |
 | account access (`BALANCE`, `EXTCODE*`) | 100 warm, 2600 cold | the same |
 | `CREATE2` hash | 6 a word | 6 a word, which is right; the address derivation is exact |
+| init code | 2 a word (EIP-3860), and 49152 bytes is the limit | the same |
+| transaction intrinsic gas | not charged: there is no transaction here | 21000, plus calldata, access list and creation costs (`Transaction.IntrinsicGas`) |
 | modexp precompile | 200 + 3 a word | EIP-2565 per-operation pricing |
 | refunds | a counter rolled back with a revert, capped at a fifth of the gas used (EIP-3529) | the same |
 
