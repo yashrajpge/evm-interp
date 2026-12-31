@@ -30,9 +30,9 @@ EXTCODESIZE EXTCODECOPY EXTCODEHASH CALL CALLCODE DELEGATECALL STATICCALL
 RETURNDATASIZE RETURNDATACOPY LOG0..LOG4 COINBASE TIMESTAMP NUMBER DIFFICULTY
 GASLIMIT CHAINID BASEFEE CREATE CREATE2 SELFDESTRUCT RETURN REVERT INVALID`.
 
-Not implemented, and it says so rather than guessing: `BLOCKHASH`, which needs a
-chain this interpreter does not model. Five of the nine precompiles are also
-missing: `blake2f` (0x09), the three alt_bn128 curve operations (0x06, 0x07,
+Every assigned opcode is implemented, `BLOCKHASH` included: it answers from the
+chain the caller supplies in `Block.Hashes` and returns zero for a block it cannot
+answer for. Five of the ten precompiles are also missing: `blake2f` (0x09), the three alt_bn128 curve operations (0x06, 0x07,
 0x08) and point evaluation (0x0a) have no implementation, and a call to one
 fails the frame with `precompile not implemented` rather than returning empty
 data as if it had worked. Every
@@ -103,9 +103,11 @@ already known to differ in two places:
 
 `evm/tx.go` decodes raw transactions (legacy, EIP-2930 and EIP-1559), recomputes
 the signing hash and recovers the sender with the same curve code the ecrecover
-precompile uses. Two real mainnet transactions are the test anchor: each one
-round-trips to the exact bytes it came from, hashes to its published hash, and
-recovers to the sender the network reports. `go run ./cmd/txinfo <raw hex>` prints
+precompile uses, refuses a malleable signature (EIP-2) and computes the intrinsic
+gas. Three real mainnet transactions are the test anchor: two round-trip to the
+exact bytes they came from, hash to their published hash and recover to the sender
+the network reports, and the third is a contract creation whose derived address
+matches the one the chain recorded. `go run ./cmd/txinfo <raw hex>` prints
 the same fields. `docs/transactions.md` has the details, including what is not
 handled: blob transactions, the EIP-2 low-s rule, and intrinsic gas.
 
@@ -200,8 +202,8 @@ gas comes back; a fault in the callee consumes everything it was given.
   root.
 - Gas is exact for the opcodes whose costs are pinned in `evm/gas.go` and
   approximate for storage, as above.
-- No EIP-3860 init-code limit or init-code word cost; the EIP-170 size limit and
-  the EIP-3541 `0xEF` rule are enforced.
+- The EIP-170 size limit, the EIP-3541 `0xEF` rule and the EIP-3860 init-code
+  limit and word cost are all enforced on a create.
 - Single-threaded, one call at a time, no state trie, no block context.
 
 The point of the repo is the part that is done and checked. The list above is
