@@ -19,6 +19,9 @@ var (
 	curveGy, _ = new(big.Int).SetString("483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8", 16)
 )
 
+// curveHalfN is half the curve order, rounded down: the largest s EIP-2 allows.
+var curveHalfN = new(big.Int).Rsh(curveN, 1)
+
 // point is an affine point on the curve. infinity is the point at infinity,
 // which is what a scalar multiple of zero is.
 type point struct {
