@@ -462,3 +462,30 @@ func (t *Transaction) Validate() error {
 	}
 	return nil
 }
+
+// EffectiveGasPrice is what the sender actually pays per gas at a given base fee.
+// A legacy transaction pays its gas price; an EIP-1559 transaction pays the base
+// fee plus its tip, capped by its fee cap. A nil return means the fee cap is
+// below the base fee, so no block could include the transaction.
+func (t *Transaction) EffectiveGasPrice(baseFee *big.Int) *big.Int {
+	if t.Type != 2 {
+		if t.GasPrice == nil {
+			return nil
+		}
+		return new(big.Int).Set(t.GasPrice)
+	}
+	if t.MaxFeePerGas == nil || t.MaxPriorityFeePerGas == nil {
+		return nil
+	}
+	if baseFee != nil && t.MaxFeePerGas.Cmp(baseFee) < 0 {
+		return nil
+	}
+	price := new(big.Int).Set(t.MaxPriorityFeePerGas)
+	if baseFee != nil {
+		price.Add(price, baseFee)
+	}
+	if price.Cmp(t.MaxFeePerGas) > 0 {
+		price.Set(t.MaxFeePerGas)
+	}
+	return price
+}
