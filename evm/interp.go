@@ -80,7 +80,14 @@ type Config struct {
 // is no header to validate and no block hash to look up, so BLOCKHASH stays
 // unimplemented rather than returning a hash of nothing.
 type Block struct {
-	Number     uint64
+	Number uint64
+	// Hashes is the block hash BLOCKHASH can answer with, keyed by block
+	// number. An interpreter has no chain, so this is the caller's chain: the
+	// opcode returns the hash for a number in the last 256 blocks and zero for
+	// anything else, which is exactly what mainnet does with an out-of-range
+	// number. Leaving it nil makes BLOCKHASH return zero, which is honest about
+	// having no chain to ask.
+	Hashes     map[uint64][32]byte
 	Timestamp  uint64
 	GasLimit   uint64
 	Coinbase   Address
@@ -891,6 +898,14 @@ func runFrame(cfg Config, world *World, depth int) (res Result) {
 			if !charge(base) {
 				return fail(ErrOutOfGas)
 			}
+			// EIP-3860: init code is capped at 49152 bytes, twice the runtime
+			// code limit, and charged two gas a word for being hashed.
+			if size > MaxInitCodeSize {
+				return fail(ErrOutOfGas)
+			}
+			if !charge(2 * ((size + 31) / 32)) {
+				return fail(ErrOutOfGas)
+			}
 			initCode := mem.Read(off, size)
 
 			// The address comes from the creator's nonce, or from the salt and
@@ -1438,6 +1453,30 @@ func runFrame(cfg Config, world *World, depth int) (res Result) {
 			}
 			// The rest of the code does not run: the account is gone.
 			return succeed(nil)
+
+		case op == 0x40: // BLOCKHASH
+			number, err := pop()
+			if err != nil {
+				return fail(err)
+			}
+			if !charge(GasHigh) {
+				return fail(ErrOutOfGas)
+			}
+			hash := new(big.Int)
+			// Only the 256 blocks before the current one have a hash the EVM
+			// will answer with; anything else is zero, not an error.
+			if number.IsUint64() && cfg.Block.Hashes != nil {
+				wanted := number.Uint64()
+				current := cfg.Block.Number
+				if wanted < current && current-wanted <= 256 {
+					if value, ok := cfg.Block.Hashes[wanted]; ok {
+						hash.SetBytes(value[:])
+					}
+				}
+			}
+			if err := push(hash); err != nil {
+				return fail(err)
+			}
 
 		case op == 0xfe: // INVALID
 			return fail(ErrInvalidOpcode)
