@@ -2,13 +2,14 @@ package evm
 
 import (
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"math/big"
 )
 
-// Precompiles are the addresses 0x01..0x09, where a call runs built-in code
-// instead of bytecode. Five of the nine are implemented here: ecrecover,
-// SHA-256, RIPEMD-160, the identity copy, and modular exponentiation. The rest
+// Precompiles are the addresses 0x01..0x0a, where a call runs built-in code
+// instead of bytecode. Six of the ten are implemented here: ecrecover, SHA-256,
+// RIPEMD-160, the identity copy, modular exponentiation and BLAKE2F. The rest
 // say so rather than returning a wrong answer.
 var (
 	ErrPrecompileNotImplemented = errors.New("precompile not implemented")
@@ -44,6 +45,11 @@ func precompileGas(number int, input []byte) uint64 {
 		return 15 + 3*words
 	case 5: // modexp: a flat floor rather than EIP-2565's per-operation pricing
 		return 200 + 3*words
+	case 9: // BLAKE2F: one gas a round, with the round count in the first word
+		if len(input) < 4 {
+			return 0
+		}
+		return uint64(binary.BigEndian.Uint32(input[0:4]))
 	}
 	return 0
 }
@@ -74,6 +80,8 @@ func runPrecompile(number int, input []byte, gas uint64) ([]byte, error) {
 		return append([]byte(nil), input...), nil
 	case 5:
 		return modexp(input), nil
+	case 9:
+		return blake2f(input)
 	}
 	return nil, ErrPrecompileNotImplemented
 }
