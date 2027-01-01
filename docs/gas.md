@@ -37,6 +37,7 @@ both are implemented rather than approximated.
 | init code | 2 a word (EIP-3860), and 49152 bytes is the limit | the same |
 | transaction intrinsic gas | not charged: there is no transaction here | 21000, plus calldata, access list and creation costs (`Transaction.IntrinsicGas`) |
 | modexp precompile | 200 + 3 a word | EIP-2565 per-operation pricing |
+| blake2f precompile | 1 a round, exact | the same |
 | refunds | a counter rolled back with a revert, capped at a fifth of the gas used (EIP-3529) | the same |
 
 Warm and cold are tracked the way EIP-2929 specifies: the set lives for the
