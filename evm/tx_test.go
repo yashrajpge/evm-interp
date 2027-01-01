@@ -393,3 +393,37 @@ func TestPreEIP155SigningHash(t *testing.T) {
 		t.Fatal("the pre-EIP-155 and EIP-155 payloads hashed the same")
 	}
 }
+
+func TestMaxCost(t *testing.T) {
+	// A legacy transaction pays at most its gas limit times its gas price, plus
+	// what it carries.
+	legacyRaw, _ := hex.DecodeString(legacyTransactionHex)
+	legacy, err := DecodeTransaction(legacyRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := new(big.Int).Mul(new(big.Int).SetUint64(legacy.Gas), legacy.GasPrice)
+	want.Add(want, legacy.Value)
+	if got := legacy.MaxCost(); got.Cmp(want) != 0 {
+		t.Fatalf("legacy max cost = %s, want %s", got, want)
+	}
+
+	// A type 2 transaction's ceiling is its fee cap, not its tip: the sender has
+	// to be able to cover the worst case.
+	typedRaw, _ := hex.DecodeString(typedTransactionHex)
+	typed, err := DecodeTransaction(typedRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ceiling := new(big.Int).Mul(new(big.Int).SetUint64(typed.Gas), typed.MaxFeePerGas)
+	ceiling.Add(ceiling, typed.Value)
+	if got := typed.MaxCost(); got.Cmp(ceiling) != 0 {
+		t.Fatalf("type 2 max cost = %s, want %s", got, ceiling)
+	}
+	// And the ceiling is at least what it actually paid, which is the property
+	// that makes it a ceiling.
+	paid := new(big.Int).Mul(new(big.Int).SetUint64(typed.Gas), typed.EffectiveGasPrice(big.NewInt(0)))
+	if paid.Cmp(typed.MaxCost()) > 0 {
+		t.Fatalf("the actual cost %s exceeds the ceiling %s", paid, typed.MaxCost())
+	}
+}
