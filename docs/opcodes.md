@@ -19,7 +19,7 @@ instead of continuing on a wrong answer.
 | `0xa0`-`0xa4` | logs | `LOG0..LOG4` implemented |
 | `0xf0`-`0xfa` | calls and creation | `CREATE CALL CALLCODE DELEGATECALL CREATE2 STATICCALL` implemented |
 | `0xf3`-`0xff` | halts | `RETURN REVERT INVALID SELFDESTRUCT` implemented |
-| precompiles `0x01`-`0x0a` | built-in contracts | `ECRECOVER (0x01) SHA256 (0x02) RIPEMD160 (0x03) IDENTITY (0x04) MODEXP (0x05)` implemented; the other five are not |
+| precompiles `0x01`-`0x0a` | built-in contracts | `ECRECOVER (0x01) SHA256 (0x02) RIPEMD160 (0x03) IDENTITY (0x04) MODEXP (0x05) BLAKE2F (0x09)` implemented; the other four are not |
 
 ## What is missing, and what it would take
 
@@ -31,8 +31,10 @@ instead of continuing on a wrong answer.
   pre-EIP-6780 behaviour: a contract that is destroyed and recreated in the same
   transaction keeps its address and storage on mainnet since that EIP, and this
   interpreter does not model a transaction, so it cannot make that distinction.
-- `blake2f`, `ecadd`, `ecmul`, `ecpairing`, `point evaluation`: real
-  cryptography, each a self-contained job. `ecrecover` is done: the curve
+- `ecadd`, `ecmul`, `ecpairing`, `point evaluation`: curve and pairing work on
+  alt_bn128 and BLS12-381, each a self-contained job. `blake2f` is done: the
+  compression function is checked against the EIP-152 vectors and the hash built
+  on it against Python hashlib. `ecrecover` is done: the curve
   arithmetic is in `evm/secp256k1.go` and the tests recover the sender of a real
   mainnet transaction and the published addresses for private keys 1 and 2, so
   the derivation is checked against something outside this repository.
