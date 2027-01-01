@@ -27,3 +27,28 @@ func TestBlake2bMatchesHashlib(t *testing.T) {
 		}
 	}
 }
+
+// TestBlake2bBlockBoundary covers the lengths where the padding decision changes:
+// a message shorter than a block, exactly one block, and one byte more.
+func TestBlake2bBlockBoundary(t *testing.T) {
+	for _, n := range []int{127, 128, 129, 255, 256, 257} {
+		sum := blake2bSum(bytesOf('x', n))
+		if len(sum) != 64 {
+			t.Fatalf("length %d gave %d bytes", n, len(sum))
+		}
+		// Different lengths must not collide, which is the one thing a broken
+		// block loop tends to get wrong.
+		other := blake2bSum(bytesOf('x', n+1))
+		if sum == other {
+			t.Fatalf("lengths %d and %d gave the same digest", n, n+1)
+		}
+	}
+}
+
+func bytesOf(b byte, n int) []byte {
+	out := make([]byte, n)
+	for i := range out {
+		out[i] = b
+	}
+	return out
+}
