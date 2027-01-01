@@ -489,3 +489,19 @@ func (t *Transaction) EffectiveGasPrice(baseFee *big.Int) *big.Int {
 	}
 	return price
 }
+
+// MaxCost is the most a transaction can take from its sender: the gas limit at
+// the highest price it allows, plus the value it carries. That is the number a
+// node checks the balance against before including it, so it is the one worth
+// computing rather than the actual fee, which depends on the block.
+func (t *Transaction) MaxCost() *big.Int {
+	price := t.GasPrice
+	if t.Type == 2 {
+		price = t.MaxFeePerGas
+	}
+	cost := new(big.Int).Set(t.Value)
+	if price != nil {
+		cost.Add(cost, new(big.Int).Mul(new(big.Int).SetUint64(t.Gas), price))
+	}
+	return cost
+}
