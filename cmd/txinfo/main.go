@@ -47,6 +47,12 @@ func main() {
 		fmt.Printf("chain   %s\n", tx.ChainID)
 	}
 	fmt.Printf("gas     %d limit, %d intrinsic\n", tx.Gas, tx.IntrinsicGas())
+	if tx.Type == 2 {
+		fmt.Printf("fees    tip %s, cap %s\n", tx.MaxPriorityFeePerGas, tx.MaxFeePerGas)
+	} else {
+		fmt.Printf("fees    price %s\n", tx.GasPrice)
+	}
+	fmt.Printf("maxcost %s\n", tx.MaxCost())
 	sender, err := tx.Sender()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "sender: %v\n", err)
