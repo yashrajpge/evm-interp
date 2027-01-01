@@ -344,3 +344,52 @@ func TestEffectiveGasPrice(t *testing.T) {
 		t.Fatal("the fee cap is below the tip in a transaction that was mined")
 	}
 }
+
+// TestPreEIP155SigningHash covers the branch no mainnet transaction reaches any
+// more: before EIP-155 the signing payload was the six fields alone, with no
+// chain id, and v was 27 or 28. The transaction here is constructed and signed
+// with the test helper rather than taken from the chain, so this checks the
+// branch works, not that a historical transaction decodes: the mainnet anchors
+// above cover the decoding.
+func TestPreEIP155SigningHash(t *testing.T) {
+	d, _ := new(big.Int).SetString("1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef", 16)
+	k, _ := new(big.Int).SetString("cafebabecafebabecafebabecafebabecafebabecafebabecafebabecafebabe", 16)
+	to := Address{0x55}
+	tx := &Transaction{
+		Type:     0,
+		Nonce:    3,
+		GasPrice: big.NewInt(20_000_000_000),
+		Gas:      21000,
+		To:       &to,
+		Value:    big.NewInt(1e15),
+	}
+
+	// Sign the pre-155 payload, then set v to 27 plus the recovery id.
+	hash := tx.SigningHash()
+	r, s, recoveryID := signForTest(d, hash, k)
+	// A signer normalises to the low half of the curve order, which is what
+	// EIP-2 requires; the test helper signs the raw value, so do it here and
+	// flip the recovery id with it.
+	if s.Cmp(curveHalfN) > 0 {
+		s = new(big.Int).Sub(curveN, s)
+		recoveryID = 1 - recoveryID
+	}
+	tx.R, tx.S = r, s
+	tx.V = big.NewInt(int64(27 + recoveryID))
+
+	sender, err := tx.Sender()
+	if err != nil {
+		t.Fatalf("sender: %v", err)
+	}
+	if want := addressOf(d); sender != want {
+		t.Fatalf("sender = %s, want %s", sender.Hex(), want.Hex())
+	}
+
+	// The same transaction with a chain id is a different payload: that is the
+	// replay protection EIP-155 added.
+	withChain := *tx
+	withChain.ChainID = big.NewInt(1)
+	if hex.EncodeToString(withChain.SigningHash()) == hex.EncodeToString(hash) {
+		t.Fatal("the pre-EIP-155 and EIP-155 payloads hashed the same")
+	}
+}
