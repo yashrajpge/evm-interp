@@ -83,8 +83,9 @@ They are written by hand in the ethereum/tests format; they are **not** a copy o
 the official fixtures. The official VMTests exercise every opcode, including the
 ones above that are not implemented, and they need the full format surface
 (network selection, pre-state accounts, `gas` as an exact number that depends on
-the fork). Running the official suite is the next real step, not a claim in this
-file.
+the fork). `cmd/vmtests` runs them against pinned fixtures, and the section below
+reports what that run gives; it is a conformance result, not a claim of gas
+parity, and `docs/vmtests.md` says why.
 
 The `gas` field in these vectors is **this interpreter's own accounting**. It
 pins the schedule so a change that makes execution cheaper or dearer fails a
@@ -116,8 +117,9 @@ Every case that can run produces the right output and the right post state. The
 gas differs because the fixtures are priced for Constantinople while this
 interpreter charges a Berlin/London schedule, so the counts are reported apart
 rather than added up; skipped cases have a `callcreates` list or an empty `post`.
-The run found three real bugs, including `MSIZE` not being a multiple of 32.
-`docs/vmtests.md` has the details.
+The run found two bugs: `MSIZE` was not a multiple of 32, because memory grew to
+fit the last byte rather than the last word, and the harness was not passing the
+fixture's `gasPrice` to `GASPRICE`. `docs/vmtests.md` has the details.
 
 ## Transactions
 
