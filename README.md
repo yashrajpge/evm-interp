@@ -32,8 +32,8 @@ GASLIMIT CHAINID BASEFEE CREATE CREATE2 SELFDESTRUCT RETURN REVERT INVALID`.
 
 Every assigned opcode is implemented, `BLOCKHASH` included: it answers from the
 chain the caller supplies in `Block.Hashes` and returns zero for a block it cannot
-answer for. Four of the ten precompiles are also missing: the three alt_bn128 curve operations (0x06, 0x07, 0x08) and point
-evaluation (0x0a) have no implementation, and a call to one
+answer for. Two of the ten precompiles are also missing: the alt_bn128 pairing (0x08) and point evaluation (0x0a) have no
+implementation, and a call to one
 fails the frame with `precompile not implemented` rather than returning empty
 data as if it had worked. Every
 unsupported opcode fails with `opcode not implemented` and the opcode, at the
@@ -75,7 +75,7 @@ Two kinds of test:
   warm/cold set that spans the transaction, and a refund counter, and doing one
   without the others produces numbers that look more accurate than they are.
 - `docs/opcodes.md` is every opcode with its status, and what each missing one
-  would take. Four of the ten precompiles are on that list.
+  would take. Two of the ten precompiles are on that list.
 
 ## What the vectors are not
 
@@ -177,8 +177,9 @@ gas comes back; a fault in the callee consumes everything it was given.
 
 ## Limits, plainly
 
-- Four of the ten precompiles are missing: `ecadd`, `ecmul`, `ecpairing` and
-  point evaluation at 0x0a. `ecrecover` and `ripemd160` work and
+- Two of the ten precompiles are missing: `ecpairing` at 0x08 and point
+  evaluation at 0x0a. The alt_bn128 point arithmetic (`ecadd`, `ecmul`) is done
+  and documented in `docs/bn254.md`. `ecrecover` and `ripemd160` work and
   are checked against a real mainnet transaction and the published RIPEMD-160
   vectors, so signature checking in a contract does run here.
 - A create that would deploy more than 24576 bytes of code, or code starting
@@ -222,6 +223,7 @@ evm/rlp.go        RLP encode and decode, canonical form enforced
 evm/tx.go         transaction decoding, signing hash and sender recovery
 evm/precompile.go ecrecover, SHA-256, RIPEMD-160, identity, modexp and blake2f
 evm/blake2.go     the BLAKE2b compression function, and the 0x09 precompile
+evm/bn254.go      alt_bn128 point arithmetic for the 0x06 and 0x07 precompiles
 evm/blake2b.go    BLAKE2b-512 built on the same compression function
 evm/ripemd160.go  RIPEMD-160, written out rather than imported
 evm/secp256k1.go  the curve arithmetic ecrecover needs, and recovery itself
