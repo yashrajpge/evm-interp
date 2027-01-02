@@ -99,6 +99,26 @@ already known to differ in two places:
   which span the whole execution. What they do not include is anything outside
   the opcode schedule: the transaction base fee, calldata and access-list costs.
 
+## The official test suite
+
+`cmd/vmtests` runs the VMTests from the Ethereum test suite against the
+interpreter, because a test written here only checks what its author thought of.
+The format is legacy and covers Constantinople only: `ethereum/tests` at
+`c67e485ff8b5be9abc8ad15345ec21aa22e290d9` no longer ships it, and
+`ethereum/legacytests` at `1f581b8ccdc4c63acf5f2c5c1b155c690c32a8eb` is where it
+lives now. Over those 609 fixtures the first run gave:
+
+```
+cases: 67 passed, 437 gas differs, 0 failed, 105 skipped
+```
+
+Every case that can run produces the right output and the right post state. The
+gas differs because the fixtures are priced for Constantinople while this
+interpreter charges a Berlin/London schedule, so the counts are reported apart
+rather than added up; skipped cases have a `callcreates` list or an empty `post`.
+The run found three real bugs, including `MSIZE` not being a multiple of 32.
+`docs/vmtests.md` has the details.
+
 ## Transactions
 
 `evm/tx.go` decodes raw transactions (legacy, EIP-2930 and EIP-1559), recomputes
@@ -229,6 +249,7 @@ evm/ripemd160.go  RIPEMD-160, written out rather than imported
 evm/secp256k1.go  the curve arithmetic ecrecover needs, and recovery itself
 cmd/evmrun/       a command that runs bytecode and prints the result
 cmd/txinfo/       a command that decodes a raw transaction and names its sender
+cmd/vmtests/      a command that runs the official VMTests fixtures
 evm/interp.go     the interpreter loop and every opcode
 evm/interp_test.go   unit tests, including a hand-assembled loop
 evm/vectors_test.go  the ethereum/tests-shaped vector runner
