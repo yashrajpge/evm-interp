@@ -45,7 +45,8 @@ cases: 67 passed, 437 gas differs, 0 failed, 105 skipped
 ```
 
 Every case that can run here produces the right output and the right post state.
-The suite also found three real bugs on its first run:
+The suite also found two bugs on its first run, one in the interpreter and one in
+the harness:
 
 - `MSIZE` was not a multiple of 32, because memory grew to fit the last byte
   rather than the last word. Two `RETURN`-size cases failed for the same reason.
