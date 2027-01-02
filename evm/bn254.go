@@ -113,3 +113,67 @@ func bn254ScalarMul(k *big.Int, p bn254Point) bn254Point {
 	}
 	return result
 }
+
+// bn254DecodePoint reads a point from 64 bytes: x then y, each big-endian, with
+// (0, 0) meaning infinity. A point that is not on the curve is an error rather
+// than something to compute with.
+func bn254DecodePoint(data []byte) (bn254Point, error) {
+	if len(data) != 64 {
+		return bn254Point{}, ErrPrecompileInput
+	}
+	x := new(big.Int).SetBytes(data[0:32])
+	y := new(big.Int).SetBytes(data[32:64])
+	if x.Sign() == 0 && y.Sign() == 0 {
+		return bn254Infinity(), nil
+	}
+	if x.Cmp(bn254Field) >= 0 || y.Cmp(bn254Field) >= 0 {
+		return bn254Point{}, ErrPrecompileInput
+	}
+	point := bn254Point{x: x, y: y}
+	if !bn254OnCurve(point) {
+		return bn254Point{}, ErrPrecompileInput
+	}
+	return point, nil
+}
+
+// encode writes a point as 64 bytes, with infinity as (0, 0).
+func (p bn254Point) encode() []byte {
+	out := make([]byte, 64)
+	if p.inf {
+		return out
+	}
+	p.x.FillBytes(out[0:32])
+	p.y.FillBytes(out[32:64])
+	return out
+}
+
+// bn254Ecadd is the 0x06 precompile: the sum of two points.
+func bn254Ecadd(input []byte) ([]byte, error) {
+	if len(input) != 128 {
+		return nil, ErrPrecompileInput
+	}
+	first, err := bn254DecodePoint(input[0:64])
+	if err != nil {
+		return nil, err
+	}
+	second, err := bn254DecodePoint(input[64:128])
+	if err != nil {
+		return nil, err
+	}
+	return bn254Add(first, second).encode(), nil
+}
+
+// bn254Ecmul is the 0x07 precompile: a point times a scalar. The scalar is a
+// 32-byte number and is reduced modulo the group order, which is what mainnet
+// does with one that is larger.
+func bn254Ecmul(input []byte) ([]byte, error) {
+	if len(input) != 96 {
+		return nil, ErrPrecompileInput
+	}
+	point, err := bn254DecodePoint(input[0:64])
+	if err != nil {
+		return nil, err
+	}
+	scalar := new(big.Int).SetBytes(input[64:96])
+	return bn254ScalarMul(scalar, point).encode(), nil
+}
