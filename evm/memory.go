@@ -20,6 +20,9 @@ func (m *Memory) growTo(offset, size uint64) {
 		return
 	}
 	end := offset + size
+	// Memory is measured in 32-byte words: MSIZE has to be a multiple of 32,
+	// which is why the allocation is rounded up rather than grown to fit exactly.
+	end = (end + 31) / 32 * 32
 	for uint64(len(m.data)) < end {
 		m.data = append(m.data, 0)
 	}
