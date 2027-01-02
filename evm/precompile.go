@@ -87,6 +87,10 @@ func runPrecompile(number int, input []byte, gas uint64) ([]byte, error) {
 		return append([]byte(nil), input...), nil
 	case 5:
 		return modexp(input), nil
+	case 6:
+		return bn254Ecadd(input)
+	case 7:
+		return bn254Ecmul(input)
 	case 9:
 		return blake2f(input)
 	}
