@@ -44,6 +44,26 @@ func TestBn254GroupOrder(t *testing.T) {
 	}
 }
 
+func TestBn254MatchesTheIndependentImplementation(t *testing.T) {
+	// The scalars are decimal, the way the Python that produced them was written.
+	cases := []struct {
+		scalar string
+		want   string
+	}{
+		{"2", bn254TwoG},
+		{"3", bn254ThreeG},
+		{"12345", bn25412345G},
+		{"295990755076957304699390954000840642031", bn254BigG}, // 0xdeadbeefcafebabe1234567890abcdef
+	}
+	for _, c := range cases {
+		k, _ := new(big.Int).SetString(c.scalar, 10)
+		got := bn254ScalarMul(k, bn254Generator())
+		if hex.EncodeToString(got.encode()) != c.want {
+			t.Errorf("%s*G = %x, want %s", c.scalar, got.encode(), c.want)
+		}
+	}
+}
+
 func TestBn254GroupLaws(t *testing.T) {
 	two, _ := new(big.Int).SetString("2", 16)
 	three, _ := new(big.Int).SetString("3", 16)
