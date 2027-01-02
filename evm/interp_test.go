@@ -1579,3 +1579,29 @@ func TestCreateRejectsInitCodeOverTheEIP3860Limit(t *testing.T) {
 		t.Fatalf("a create with %d bytes of init code was accepted", MaxInitCodeSize+1)
 	}
 }
+
+func TestMSIZEIsAMultipleOf32(t *testing.T) {
+	// Memory is measured in words, so MSIZE is always a multiple of 32. Writing
+	// a single byte grows memory to 32, not to 1; writing at offset 32 grows it
+	// to 64. The VMTests caught this: msize3 expected 128 where this returned
+	// 122, because the array had been grown to fit the last byte rather than the
+	// last word.
+	cases := []struct {
+		name string
+		code string
+		want int64
+	}{
+		{"one byte at zero", "60ff60005359" + returnTop, 32},
+		{"one byte at 32", "60ff60205359" + returnTop, 64},
+		{"one byte at 33", "60ff60215359" + returnTop, 64},
+	}
+	for _, c := range cases {
+		res := Execute(Config{Code: code(t, c.code), Gas: 100000})
+		if res.Err != nil {
+			t.Fatalf("%s: %v", c.name, res.Err)
+		}
+		if got := value(t, res).Int64(); got != c.want {
+			t.Errorf("%s: MSIZE = %d, want %d", c.name, got, c.want)
+		}
+	}
+}
