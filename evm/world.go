@@ -76,6 +76,11 @@ func (w *World) NextNonce(address Address) uint64 {
 	return nonce
 }
 
+// SetNonce sets an account's nonce, for setting up a test or a fixture.
+func (w *World) SetNonce(address Address, nonce uint64) {
+	w.account(address).Nonce = nonce
+}
+
 // SetStorage writes a slot, for setting up a test.
 func (w *World) SetStorage(address Address, slot [32]byte, value *big.Int) {
 	account := w.account(address)
