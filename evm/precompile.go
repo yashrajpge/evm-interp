@@ -14,6 +14,9 @@ import (
 var (
 	ErrPrecompileNotImplemented = errors.New("precompile not implemented")
 	ErrPrecompileOutOfGas       = errors.New("precompile out of gas")
+	// ErrPrecompileInput is a malformed or out-of-range input: a point that is
+	// not on the curve, or a length the precompile does not accept.
+	ErrPrecompileInput = errors.New("precompile input is not valid")
 )
 
 // PrecompileAddress returns the precompile number at an address, or 0 when the
@@ -45,6 +48,10 @@ func precompileGas(number int, input []byte) uint64 {
 		return 15 + 3*words
 	case 5: // modexp: a flat floor rather than EIP-2565's per-operation pricing
 		return 200 + 3*words
+	case 6: // ecadd: EIP-1108's price
+		return 150
+	case 7: // ecmul: EIP-1108's price
+		return 6000
 	case 9: // BLAKE2F: one gas a round, with the round count in the first word
 		if len(input) < 4 {
 			return 0
