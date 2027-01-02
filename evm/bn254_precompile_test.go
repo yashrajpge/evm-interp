@@ -89,3 +89,50 @@ func TestEcmulPrecompile(t *testing.T) {
 		t.Fatalf("(n+1)*G = %x, want G", out)
 	}
 }
+
+func TestEcaddAndEcmulThroughACall(t *testing.T) {
+	// Both precompiles have to work through CALL: the input goes in memory and
+	// the 64-byte result comes back.
+	input := append(encodePointHex(t, "1"), encodePointHex(t, "1")...)
+	want, _ := hex.DecodeString(bn254TwoG)
+
+	program := []byte{
+		0x60, 0x80, // PUSH1 128: input size
+		0x60, 0x00, // PUSH1 0: offset in code, patched below
+		0x60, 0x00, // PUSH1 0: destination in memory
+		0x39,       // CODECOPY
+		0x60, 0x40, // out size 64
+		0x60, 0x00, // out offset 0
+		0x60, 0x80, // in size 128
+		0x60, 0x00, // in offset 0
+		0x60, 0x00, // value
+		0x60, 0x06, // address 0x06 (ecadd)
+		0x62, 0x01, 0x00, 0x00, // gas 65536
+		0xf1,                         // CALL
+		0x50,                         // POP the flag
+		0x60, 0x40, 0x60, 0x00, 0xf3, // RETURN(0, 64)
+	}
+	codeOffset := len(program)
+	program = append(program, input...)
+	// The CODECOPY offset operand: PUSH1 size (two bytes), then PUSH1 offset, so
+	// the offset's value byte is at index 3.
+	program[3] = byte(codeOffset)
+
+	res := Execute(Config{Code: program, Gas: 200000})
+	if res.Err != nil {
+		t.Fatalf("error: %v", res.Err)
+	}
+	if !bytes.Equal(res.Return, want) {
+		t.Fatalf("ecadd through CALL returned %x, want %s", res.Return, bn254TwoG)
+	}
+}
+
+func TestEcaddAndEcmulGas(t *testing.T) {
+	// EIP-1108 set these prices: 150 for an addition, 6000 for a multiplication.
+	if got := precompileGas(6, nil); got != 150 {
+		t.Fatalf("ecadd gas = %d, want 150", got)
+	}
+	if got := precompileGas(7, nil); got != 6000 {
+		t.Fatalf("ecmul gas = %d, want 6000", got)
+	}
+}
