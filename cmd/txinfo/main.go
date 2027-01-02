@@ -53,6 +53,12 @@ func main() {
 		fmt.Printf("fees    price %s\n", tx.GasPrice)
 	}
 	fmt.Printf("maxcost %s\n", tx.MaxCost())
+	if len(tx.AccessList) > 0 {
+		fmt.Printf("access  %d entries\n", len(tx.AccessList))
+		for _, tuple := range tx.AccessList {
+			fmt.Printf("        %s with %d keys\n", tuple.Address.Hex(), len(tuple.StorageKeys))
+		}
+	}
 	sender, err := tx.Sender()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "sender: %v\n", err)
